@@ -220,6 +220,43 @@ async function route() {
   } catch (e) { fail(e); }
 }
 
+/* ---------- Property > Floor > Room type > Room picker (shared) ----------
+   o: {p, f, t, r} ids of four <select>s; head(propertyId) = leading <option>s for the room list;
+   empty = text when no property; init = {room} to preselect; onChange() runs after any change. */
+function wirePlace(o) {
+  const g = id => $('#' + id), nat = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  const inFloor = (rs, f) => !f ? rs : f === '__nf' ? rs.filter(r => !r.floor_id) : rs.filter(r => r.floor_id === f);
+  const roomsOf = () => { const p = g(o.p).value; return p ? S.rooms.filter(r => r.property_id === p) : []; };
+  const fillF = keep => {
+    const p = g(o.p).value, fls = p ? S.floors.filter(x => x.property_id === p).sort((x, y) => x.sort - y.sort || nat(x, y)) : [];
+    const noF = roomsOf().some(r => !r.floor_id || !fls.some(f => f.id === r.floor_id));
+    g(o.f).innerHTML = p ? '<option value="">All floors</option>' + fls.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('') + (noF ? '<option value="__nf">No floor</option>' : '') : '<option value="">Choose a property first</option>';
+    g(o.f).disabled = !p; if (keep) g(o.f).value = keep;
+  };
+  const fillT = keep => {
+    const rs = inFloor(roomsOf(), g(o.f).value), ids = new Set(rs.map(r => r.room_type_id || '__un'));
+    g(o.t).innerHTML = g(o.p).value ? '<option value="">All room types</option>' + S.allRtypes.filter(t => ids.has(t.id)).map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('') + (ids.has('__un') ? '<option value="__un">Unspecified</option>' : '') : '<option value="">Choose a property first</option>';
+    g(o.t).disabled = !g(o.p).value; if (keep) g(o.t).value = keep;
+  };
+  const fillR = keep => {
+    const p = g(o.p).value, t = g(o.t).value;
+    const rs = inFloor(roomsOf(), g(o.f).value).filter(r => !t || (t === '__un' ? !r.room_type_id : r.room_type_id === t)).sort(nat);
+    g(o.r).innerHTML = p ? (o.head ? o.head(p) : '') + rs.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('') : `<option value="">${o.empty || 'Choose a property first'}</option>`;
+    g(o.r).disabled = !p; if (keep) g(o.r).value = keep;
+  };
+  const all = () => { fillF(); fillT(); fillR(); };
+  g(o.p).onchange = () => { all(); if (o.onChange) o.onChange('p'); };
+  g(o.f).onchange = () => { fillT(); fillR(); if (o.onChange) o.onChange('f'); };
+  g(o.t).onchange = () => { fillR(); if (o.onChange) o.onChange('t'); };
+  g(o.r).onchange = () => { if (o.onChange) o.onChange('r'); };
+  const init = () => {
+    const r = o.room && roomById(o.room);
+    fillF(r ? (r.floor_id && floorById(r.floor_id) ? r.floor_id : '__nf') : ''); fillT(r ? (r.room_type_id || '__un') : ''); fillR(r ? r.id : '');
+  };
+  init();
+  return { all, init };
+}
+
 /* ---------- Summary (calculated in the database) ---------- */
 async function viewSummary() {
   view.innerHTML = '<p class="mute">Calculating...</p>';
@@ -253,12 +290,14 @@ async function viewSummary() {
     <p class="mute" style="margin:0 4px 8px">Tap a property or item row below to see its assets.</p>
     <div class="card"><h2>Property-wise</h2><div class="tw"><table>${head('Property', true)}${s.by_property.map(p => row(p.name, p, true, 'data-p="' + p.id + '"')).join('') || '<tr><td>No properties yet</td></tr>'}${s.unassigned.total ? `<tr class="clk" data-p="__none"><td><i>Unassigned</i></td><td class="num">${s.unassigned.total}</td><td></td><td></td><td></td><td></td><td></td><td class="num">${money(s.unassigned.cost)}</td></tr>` : ''}</table></div></div>
     <div class="card"><h2>Item-wise</h2><div class="tw"><table>${head('Item')}${s.by_item.map(i => row(i.item_type, i, false, 'data-i="' + esc(i.item_type) + '"')).join('') || '<tr><td>No assets yet</td></tr>'}</table></div></div>
-    <div class="card"><h2>Property x Item (count)</h2><div class="tw"><table><tr><th>Property</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr>${matrix}${matrixU}</table></div></div>`;
+    <div class="card"><h2>Property x Item (count)</h2><div class="tw"><table><tr><th>Property</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr>${matrix}${matrixU}</table></div></div>
+    <div class="card"><h2>Structure</h2><p class="mute" style="margin-top:0">Property &rarr; Floor &rarr; Room type &rarr; Room. Tap a name to open it; the number is the asset count and the dot shows audit progress.</p><div id="sumtree"></div></div>`;
   view.onclick = e => {
     const tr = e.target.closest('tr[data-p],tr[data-i]'); if (!tr) return;
     resetList(tr.dataset.p ? { fp: tr.dataset.p } : { ft: tr.dataset.i });
     go('#/assets');
   };
+  renderStructure($('#sumtree'), { ro: true, state: TS.summary }).catch(e => { const b = $('#sumtree'); if (b) b.innerHTML = `<p class="err">${esc(e.message || e)}</p>`; });
 }
 
 /* ---------- Asset list (paged, filtered in the database) + bulk assign ---------- */
@@ -606,6 +645,8 @@ async function viewAsset(id) {
       <button class="btn" id="ss">Save status</button>
       <h3>Transfer (physical location is different)</h3>
       <div class="row"><div><label>To property</label><select id="tp">${S.props.map(p => `<option value="${p.id}" ${p.id === a.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label>Floor</label><select id="tfl"></select></div>
+      <div><label>Room type</label><select id="trt"></select></div>
       <div><label>To room / store</label><select id="tr"></select></div>
       <div><label>Note (optional)</label><input id="tn"></div></div>
       <button class="btn" id="tt">Transfer</button>
@@ -615,6 +656,8 @@ async function viewAsset(id) {
       <p class="mute">This asset has been purchased but not placed yet. Choose where it goes and its condition, then assign. You can print its QR label now or later.</p>
       <div class="row">
         <div><label>Property *</label><select id="ap"><option value="">Choose property...</option>${S.props.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+        <div><label>Floor</label><select id="af"></select></div>
+        <div><label>Room type</label><select id="at"></select></div>
         <div><label>Room / area *</label><select id="ar"></select></div>
         <div><label>Status *</label><select id="as"><option value="">Choose status...</option>${STATUSES.map(s => `<option value="${s}">${cap(s)}</option>`).join('')}</select></div>
         <div><label>Note (optional)</label><input id="an"></div>
@@ -651,13 +694,7 @@ async function viewAsset(id) {
 
   if (!assigned) {
     if (!canEdit()) return;
-    const fillAr = () => {
-      const p = $('#ap').value;
-      $('#ar').innerHTML = p
-        ? '<option value="">Choose room...</option><option value="STORE">Store</option>' + S.rooms.filter(r => r.property_id === p).map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')
-        : '<option value="">Choose a property first</option>';
-    };
-    $('#ap').onchange = fillAr; fillAr();
+    wirePlace({ p: 'ap', f: 'af', t: 'at', r: 'ar', head: () => '<option value="">Choose room...</option><option value="STORE">Store</option>' });
     const doAssign = async print => {
       try {
         const p = $('#ap').value, r = $('#ar').value, st = $('#as').value;
@@ -675,14 +712,8 @@ async function viewAsset(id) {
     return;
   }
 
-  const fillDest = () => {
-    const p = propById($('#tp').value);
-    const rooms = S.rooms.filter(r => r.property_id === $('#tp').value);
-    $('#tr').innerHTML = `<option value="STORE">Store${p && p.store_location ? ' - ' + esc(p.store_location) : ''}</option>` +
-      rooms.map(r => `<option value="${r.id}" ${r.id === a.room_id && !a.in_store && $('#tp').value === a.property_id ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
-    if (a.in_store && $('#tp').value === a.property_id) $('#tr').value = 'STORE';
-  };
-  $('#tp').onchange = fillDest; fillDest();
+  wirePlace({ p: 'tp', f: 'tfl', t: 'trt', r: 'tr', room: !a.in_store ? a.room_id : null, head: pid => { const p = propById(pid); return `<option value="STORE">Store${p && p.store_location ? ' - ' + esc(p.store_location) : ''}</option>`; } });
+  if (a.in_store && $('#tp').value === a.property_id) $('#tr').value = 'STORE';
 
   /* Location check: runs when the asset opens. Audited OK is allowed only at the recorded property. */
   const runGeo = async () => {
@@ -761,6 +792,7 @@ async function viewForm(id) {
     ? '<div><label>Location</label><p class="mute">Not assigned yet. Assign property, room and status from the asset page.</p></div>'
     : `<div><label>Property ${addMode ? '(optional)' : '*'}</label><select id="pr">${addMode ? '<option value="">Not assigned (assign later)</option>' : ''}${S.props.map(p => `<option value="${p.id}" ${p.id === v.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
       <div><label>Floor</label><select id="fl"></select></div>
+      <div><label>Room type</label><select id="rt2"></select></div>
       <div><label>Room / area ${addMode ? '(if property chosen)' : '*'}</label><select id="rm"></select></div>
       <div><label>Status ${addMode ? '(if property chosen)' : '*'}</label><select id="st"></select></div>`;
   view.innerHTML = `<div class="card"><h2>${a ? 'Edit ' + tagOf(a) : 'Add asset'}</h2>
@@ -786,28 +818,11 @@ async function viewForm(id) {
     ${a && can('procurement') ? (a.active ? '<button class="btn red" id="del">Deactivate</button>' : '<button class="btn" id="del">Reactivate</button>') : ''}</div>`;
 
   const statusOpts = (placeholder, sel) => `<option value="">${placeholder}</option>` + STATUSES.map(s => `<option value="${s}" ${s === sel ? 'selected' : ''}>${cap(s)}</option>`).join('');
-  const syncLoc = first => {
-    if (unassignedEdit) return;
+  const syncStatus = first => {
     const p = $('#pr').value;
-    if (!p) {
-      $('#rm').innerHTML = '<option value="">-</option>'; $('#rm').disabled = true;
-      $('#st').innerHTML = statusOpts('Not set (set when assigned)', ''); $('#st').disabled = true;
-      return;
-    }
+    if (!p) { $('#st').innerHTML = statusOpts('Not set (set when assigned)', ''); $('#st').disabled = true; return; }
     const keepStatus = $('#st').value || (first && a ? a.status : '');
-    $('#rm').disabled = false; $('#st').disabled = false; $('#fl').disabled = false;
-    const fls = S.floors.filter(f => f.property_id === p).sort((x, y) => x.sort - y.sort);
-    const curRoom = a && a.property_id === p && a.room_id ? roomById(a.room_id) : null;
-    $('#fl').innerHTML = '<option value="">All floors</option>' + fls.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('') + '<option value="__nf">No floor</option>';
-    if (first && curRoom) $('#fl').value = curRoom.floor_id || '__nf';
-    fillRooms(first);
-    $('#st').innerHTML = statusOpts('Choose status...', keepStatus);
-  };
-  const fillRooms = first => {
-    const p = $('#pr').value, f = $('#fl').value;
-    const rs = S.rooms.filter(r => r.property_id === p && (!f || (f === '__nf' ? !r.floor_id : r.floor_id === f))).sort(natSort);
-    $('#rm').innerHTML = '<option value="">Choose room...</option><option value="STORE">Store</option>' + rs.map(r => `<option value="${r.id}">${esc(r.name)}${r.room_type_id ? ' (' + esc((rtypeById(r.room_type_id) || {}).name || '') + ')' : ''}</option>`).join('');
-    if (first && a && a.property_id === p) $('#rm').value = a.in_store ? 'STORE' : (a.room_id || '');
+    $('#st').disabled = false; $('#st').innerHTML = statusOpts('Choose status...', keepStatus);
   };
   const fillItems = () => {
     const c = S.allCats.find(x => x.name === $('#cg').value);
@@ -819,7 +834,11 @@ async function viewForm(id) {
   fillItems();
   if (a && a.item_type) { if (![...$('#it').options].some(o => o.value === a.item_type)) $('#it').insertAdjacentHTML('beforeend', `<option>${esc(a.item_type)}</option>`); $('#it').value = a.item_type; }
   $('#cg').onchange = fillItems;
-  if (!unassignedEdit) { $('#pr').onchange = () => syncLoc(false); $('#fl').onchange = () => fillRooms(false); syncLoc(true); }
+  if (!unassignedEdit) {
+    wirePlace({ p: 'pr', f: 'fl', t: 'rt2', r: 'rm', empty: '-', room: a && a.room_id, head: () => '<option value="">Choose room...</option><option value="STORE">Store</option>', onChange: w => { if (w === 'p') syncStatus(false); } });
+    if (a && a.in_store && a.property_id === $('#pr').value) $('#rm').value = 'STORE';
+    syncStatus(true);
+  }
   $('#cancel').onclick = () => history.back();
   if ($('#del')) $('#del').onclick = async () => {
     if (a.active && !confirm('Deactivate this asset? It will be hidden from lists, reports and printing. You can reactivate it later.')) return;
@@ -896,6 +915,7 @@ async function viewPrint(preId) {
     <div class="row">
       <div><label>Property</label><select id="pp"><option value="">All properties</option>${S.props.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
       <div><label>Floor</label><select id="pf"></select></div>
+      <div><label>Room type</label><select id="pt"></select></div>
       <div><label>Room / area</label><select id="pr"></select></div>
       <div><label>Asset category</label><select id="pc"><option value="">All categories</option>${S.allCats.map(c => `<option>${esc(c.name)}</option>`).join('')}</select></div>
       <div><label>Item</label><select id="pi"></select></div>
@@ -908,10 +928,10 @@ async function viewPrint(preId) {
     <div id="labels" class="labels"></div>
     <div class="noprint"><p id="pg" class="mute"></p><button class="btn sec" id="lprev">Previous labels</button><button class="btn sec" id="lnext">Next labels</button></div>`;
   const roomFilter = q => {
-    const r = $('#pr').value, f = $('#pf').value;
+    const r = $('#pr').value, f = $('#pf').value, t = $('#pt').value;
     if (r === 'STORE') return q.eq('in_store', true);
     if (r) return q.eq('room_id', r);
-    if (f) { const ids = S.rooms.filter(x => x.property_id === $('#pp').value && (f === '__nf' ? !x.floor_id : x.floor_id === f)).map(x => x.id); return q.in('room_id', ids.length ? ids : ['00000000-0000-0000-0000-000000000000']); }
+    if (f || t) { const ids = S.rooms.filter(x => x.property_id === $('#pp').value && (!f || (f === '__nf' ? !x.floor_id : x.floor_id === f)) && (!t || (t === '__un' ? !x.room_type_id : x.room_type_id === t))).map(x => x.id); return q.in('room_id', ids.length ? ids : ['00000000-0000-0000-0000-000000000000']); }
     return q;
   };
   const baseQ = (sel, opt) => {
@@ -922,17 +942,6 @@ async function viewPrint(preId) {
     if ($('#tf').value) q = q.gte('tag_no', Number($('#tf').value));
     if ($('#tt').value) q = q.lte('tag_no', Number($('#tt').value));
     return q;
-  };
-  const fillFloors = () => {
-    const p = $('#pp').value;
-    $('#pf').innerHTML = p ? '<option value="">All floors</option>' + S.floors.filter(f => f.property_id === p).sort((x, y) => x.sort - y.sort).map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('') + '<option value="__nf">No floor</option>' : '<option value="">Choose a property first</option>';
-    $('#pf').disabled = !p;
-  };
-  const fillRooms = () => {
-    const p = $('#pp').value, f = $('#pf').value;
-    const rooms = S.rooms.filter(r => r.property_id === p && (!f || (f === '__nf' ? !r.floor_id : r.floor_id === f))).sort(natSort);
-    $('#pr').innerHTML = p ? '<option value="">All rooms</option><option value="STORE">Store</option>' + rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('') : '<option value="">Choose a property first</option>';
-    $('#pr').disabled = !p;
   };
   const fillItems = () => {
     const c = S.allCats.find(x => x.name === $('#pc').value);
@@ -974,9 +983,7 @@ async function viewPrint(preId) {
     $('#pg').textContent = `Labels ${from + 1}-${from + got} of ${total}` + (skipped ? ` (${skipped} unassigned skipped - assign them first)` : '');
     $('#lprev').disabled = st.page === 0; $('#lnext').disabled = from + got >= total;
   };
-  $('#pp').onchange = () => { leaveIds(); fillFloors(); fillRooms(); fillAssets(); };
-  $('#pf').onchange = () => { leaveIds(); fillRooms(); fillAssets(); };
-  $('#pr').onchange = () => { leaveIds(); fillAssets(); };
+  wirePlace({ p: 'pp', f: 'pf', t: 'pt', r: 'pr', empty: 'Choose a property first', head: () => '<option value="">All rooms</option><option value="STORE">Store</option>', onChange: () => { leaveIds(); fillAssets(); } });
   $('#pc').onchange = () => { leaveIds(); fillItems(); fillAssets(); };
   $('#pi').onchange = () => { leaveIds(); fillAssets(); };
   $('#tf').onchange = $('#tt').onchange = () => { leaveIds(); fillAssets(); };
@@ -989,7 +996,7 @@ async function viewPrint(preId) {
   sb.from('assets').select('id', { count: 'exact', head: true }).eq('active', true).is('property_id', null).then(({ count }) => {
     if (count && $('#un')) { $('#un').innerHTML = `<b>${count}</b> asset(s) are waiting to be assigned and cannot print yet. <button class="btn sec" id="seeun" style="margin:0">Show them</button>`; $('#seeun').onclick = () => { L.fp = '__none'; L.q = ''; L.ft = ''; L.fs = ''; L.fa = ''; L.fd = ''; L.fr = ''; L.page = 0; go('#/assets'); }; }
   });
-  fillFloors(); fillRooms(); fillItems(); await fillAssets();
+  fillItems(); await fillAssets();
   if (st.ids) {
     $('#bn').textContent = st.ids.length === 1 ? 'Showing the label for the selected asset. Change the dropdowns and press Show labels to print others.' : `Showing labels for the ${st.ids.length} assets you just created, imported or assigned. Change the dropdowns and press Show labels to print others.`;
     showLabels();
@@ -1273,7 +1280,7 @@ async function viewReport() {
   let report = null;
   const load = async () => {
     $('#rbody').innerHTML = '<p class="mute">Loading...</p>';
-    const [rp, na] = await Promise.all([sb.rpc('audit_report', { p_before: sinceDate() }), notAuditedQ(true).range(0, 199)]);
+    const [rp, na] = await Promise.all([auditRows(sinceDate()).then(data => ({ data }), error => ({ error })), notAuditedQ(true).range(0, 199)]);
     if (rp.error) return fail(rp.error); if (na.error) return fail(na.error);
     const rows = rp.data || [], props = new Map();
     rows.forEach(r => {
@@ -1339,36 +1346,378 @@ async function viewReport() {
   load();
 }
 
-/* ---------- Property form (used inside the Assets tab) ---------- */
-const propFormHtml = `<div class="row">
-    <div><label>Property name *</label><input id="pn"></div>
-    <div><label>Store location (name or description)</label><input id="ps" placeholder="e.g. Basement store room"></div>
-    <div><label>Latitude</label><input id="la" type="number" step="any"></div>
-    <div><label>Longitude</label><input id="lo" type="number" step="any"></div>
-    <div><label>Audit radius (metres)</label><input id="rad" type="number" min="50" step="10" value="500"></div>
-  </div>
-  <p class="mute">Auditors must be within this distance of the property pin to mark an asset audited. Use a larger value for a big campus.</p>
-  <button class="btn sec" id="here">Use my current location</button><button class="btn" id="sp">Save property</button>`;
-function wirePropForm(p, after) {
-  $('#pn').value = p ? p.name : ''; $('#ps').value = p ? (p.store_location || '') : ''; $('#la').value = p ? (p.latitude ?? '') : ''; $('#lo').value = p ? (p.longitude ?? '') : ''; $('#rad').value = p ? (p.audit_radius_m || 500) : 500;
-  $('#here').onclick = async () => {
-    toast('Getting location...'); const pos = await getPos(12000);
-    if (!pos) return fail(new Error('Could not get location. Allow location access.'));
-    $('#la').value = pos.lat.toFixed(6); $('#lo').value = pos.lng.toFixed(6); toast('Location filled (accuracy about ' + Math.round(pos.acc) + ' m)');
+/* ---------- v12: one layout and one pop-up panel for every Settings screen ---------- */
+const lsGet = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage not available */ } };
+let MO = null;
+const moKey = e => { if (e.key === 'Escape') closeModal(false); };
+function closeModal(ok) {
+  const o = $('#mo'); if (o) o.remove();
+  document.removeEventListener('keydown', moKey);
+  const m = MO; MO = null;
+  if (m && !ok && m.onCancel) m.onCancel();
+}
+/* modal({title, body, save, danger, wide, init(el), onSave(), onCancel(), after()})
+   onSave may throw (the message shows inside the panel and it stays open) or return false to stay open. */
+function modal(o) {
+  closeModal(true); MO = o;
+  const el = document.createElement('div'); el.className = 'mo'; el.id = 'mo';
+  el.innerHTML = `<div class="mb ${o.wide ? 'wide' : ''}" role="dialog" aria-modal="true"><div class="mh"><h2>${esc(o.title)}</h2><button class="x" id="mx" aria-label="Close">&times;</button></div>
+    <div class="mbody">${o.body || ''}</div><p class="err" id="merr"></p>
+    <div class="mf"><button class="btn sec" id="mcancel">Cancel</button>${o.onSave ? `<button class="btn ${o.danger ? 'red' : ''}" id="msave">${esc(o.save || 'Save')}</button>` : ''}</div></div>`;
+  document.body.appendChild(el);
+  document.addEventListener('keydown', moKey);
+  el.addEventListener('mousedown', e => { if (e.target === el) closeModal(false); });
+  $('#mx').onclick = $('#mcancel').onclick = () => closeModal(false);
+  const save = $('#msave');
+  const run = async () => {
+    if (!save || save.disabled) return;
+    save.disabled = true; $('#merr').textContent = '';
+    try { if ((await o.onSave()) === false) { save.disabled = false; return; } }
+    catch (e) { const m = $('#merr'); if (m) m.textContent = (e && e.message) || String(e); save.disabled = false; return; }
+    closeModal(true);
+    if (o.after) { try { await o.after(); } catch (e) { fail(e); } }
   };
-  $('#sp').onclick = async () => {
-    try {
-      if (!$('#pn').value.trim()) return fail(new Error('Property name is required'));
-      const row = { name: $('#pn').value.trim(), store_location: $('#ps').value.trim() || null, latitude: $('#la').value === '' ? null : Number($('#la').value), longitude: $('#lo').value === '' ? null : Number($('#lo').value), audit_radius_m: Math.max(50, Math.floor(Number($('#rad').value) || 500)) };
+  if (save) save.onclick = run;
+  el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && save) { e.preventDefault(); run(); } });
+  if (o.init) o.init(el);
+  const first = el.querySelector('input:not([type=checkbox]),select,textarea'); if (first) first.focus();
+}
+const confirmBox = (msg, ok = 'Confirm', danger = true) => new Promise(res => {
+  let done = false;
+  modal({ title: 'Please confirm', body: `<p>${esc(msg)}</p>`, save: ok, danger, onSave: () => { done = true; res(true); }, onCancel: () => { if (!done) res(false); } });
+});
+const pageHead = (title, actions) => `<div class="ph"><h2>${title}</h2><div class="pa">${actions || ''}</div></div>`;
+const addBtn = (id, label) => `<button class="btn" id="${id}">${esc(label)}</button>`;
+const mval = id => ($('#' + id) || { value: '' }).value.trim();
+const typeOpts = (sel, blank) => `<option value="">${blank || 'Unspecified'}</option>` + S.rtypes.map(t => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+
+async function setActive(table, id, on, after, what) {
+  if (!on && !(await confirmBox(`Deactivate ${what || 'this'}? It will be hidden everywhere until you reactivate it.`, 'Deactivate'))) return;
+  const { error } = await sb.from(table).update({ active: on }).eq('id', id);
+  if (error) return fail(error);
+  toast(on ? 'Reactivated' : 'Deactivated');
+  if (after) await after();
+}
+
+/* ---------- shared structure actions (the Visual and List views both use these) ---------- */
+function mProp(p, after) {
+  modal({
+    title: p ? 'Edit property' : 'Add property', after,
+    body: `<div class="row"><div><label>Property name *</label><input id="mpn" value="${esc(p ? p.name : '')}"></div>
+      <div><label>Store location (name or description)</label><input id="mps" value="${esc(p ? p.store_location : '')}" placeholder="e.g. Basement store room"></div>
+      <div><label>Latitude</label><input id="mla" type="number" step="any" value="${esc(p && p.latitude != null ? p.latitude : '')}"></div>
+      <div><label>Longitude</label><input id="mlo" type="number" step="any" value="${esc(p && p.longitude != null ? p.longitude : '')}"></div>
+      <div><label>Audit radius (metres)</label><input id="mrad" type="number" min="50" step="10" value="${esc(p ? (p.audit_radius_m || 500) : 500)}"></div></div>
+      <p class="mute">Auditors must be within this distance of the property pin to mark an asset audited. Use a larger value for a big campus.</p>
+      <button class="btn sec" id="mhere" type="button" style="margin:8px 0 0">Use my current location</button>`,
+    init: () => {
+      $('#mhere').onclick = async () => {
+        toast('Getting location...'); const pos = await getPos(12000);
+        if (!pos) return fail(new Error('Could not get location. Allow location access.'));
+        $('#mla').value = pos.lat.toFixed(6); $('#mlo').value = pos.lng.toFixed(6); toast('Location filled (accuracy about ' + Math.round(pos.acc) + ' m)');
+      };
+    },
+    onSave: async () => {
+      if (!mval('mpn')) throw new Error('Property name is required');
+      const row = { name: mval('mpn'), store_location: mval('mps') || null, latitude: mval('mla') === '' ? null : Number(mval('mla')), longitude: mval('mlo') === '' ? null : Number(mval('mlo')), audit_radius_m: Math.max(50, Math.floor(Number(mval('mrad')) || 500)) };
       const { error } = p ? await sb.from('properties').update(row).eq('id', p.id) : await sb.from('properties').insert(row);
       if (error) throw error;
-      await loadMaster(); toast('Property saved'); after();
-    } catch (e) { fail(e); }
+      toast('Property saved');
+    }
+  });
+}
+const splitNames = t => [...new Set(String(t).split(/[,\n]/).map(x => x.trim()).filter(Boolean))];
+async function addFloors(pid, text) {
+  const names = splitNames(text);
+  if (!pid || !names.length) throw new Error('Type at least one floor name');
+  const base = S.allFloors.filter(f => f.property_id === pid).length;
+  const { error } = await sb.from('floors').upsert(names.map((n, i) => ({ property_id: pid, name: n, sort: base + i })), { onConflict: 'property_id,name', ignoreDuplicates: true });
+  if (error) throw error;
+  toast(names.length + ' floor(s) added');
+}
+function mFloors(pid, after) {
+  modal({ title: 'Add floors', after, save: 'Add floors',
+    body: `<p class="mute">Property: <b>${esc((propById(pid) || {}).name || '')}</b></p><label>Floor names (commas or new lines)</label><textarea id="mfn" placeholder="Ground, 1st floor, 2nd floor, Terrace"></textarea>`,
+    onSave: () => addFloors(pid, $('#mfn').value) });
+}
+function mFloorEdit(f, after) {
+  modal({ title: 'Rename floor', after, body: `<label>Floor name *</label><input id="mfe" value="${esc(f.name)}">`,
+    onSave: async () => {
+      if (!mval('mfe')) throw new Error('Floor name is required');
+      const { error } = await sb.from('floors').update({ name: mval('mfe') }).eq('id', f.id); if (error) throw error; toast('Saved');
+    } });
+}
+function mRooms(pid, fid, tid, after) {
+  const fixed = !!pid;
+  const floorOpts = (p, sel) => `<option value="">No floor</option>` + S.floors.filter(f => f.property_id === p).sort((a, b) => a.sort - b.sort || natSort(a, b)).map(f => `<option value="${f.id}" ${f.id === sel ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
+  modal({ title: 'Add rooms', after, save: 'Create rooms',
+    body: `<div class="row">
+      <div><label>Property *</label><select id="mrp" ${fixed ? 'disabled' : ''}>${(fixed ? [propById(pid)] : S.props.slice().sort(natSort)).map(p => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label>Floor</label><select id="mrf">${floorOpts(pid || (S.props[0] || {}).id, fid)}</select></div>
+      <div><label>Room type</label><select id="mrt">${typeOpts(tid)}</select></div></div>
+      <label>Room numbers / names (commas or new lines; 201-210 makes ten rooms)</label><textarea id="mrn" placeholder="101, 102, 201-210, Lobby"></textarea>`,
+    init: () => { $('#mrp').onchange = () => { $('#mrf').innerHTML = floorOpts($('#mrp').value, ''); }; },
+    onSave: async () => {
+      const p = $('#mrp').value, names = expandNames($('#mrn').value);
+      if (!p || !names.length) throw new Error('Choose a property and type room names');
+      const row = n => ({ property_id: p, name: n, floor_id: $('#mrf').value || null, room_type_id: $('#mrt').value || null });
+      for (let i = 0; i < names.length; i += CHUNK) {
+        const { error } = await sb.from('rooms').upsert(names.slice(i, i + CHUNK).map(row), { onConflict: 'property_id,name' });
+        if (error) throw error;
+      }
+      toast(names.length + ' room(s) saved');
+    } });
+}
+function mRoomEdit(r, after) {
+  const fl = S.floors.filter(f => f.property_id === r.property_id).sort((a, b) => a.sort - b.sort || natSort(a, b));
+  modal({ title: 'Edit room ' + r.name, after,
+    body: `<div class="row"><div><label>Room name *</label><input id="mre" value="${esc(r.name)}"></div>
+      <div><label>Floor</label><select id="mrf2"><option value="">No floor</option>${fl.map(f => `<option value="${f.id}" ${f.id === r.floor_id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
+      <div><label>Room type</label><select id="mrt2">${typeOpts(r.room_type_id)}</select></div></div>`,
+    onSave: async () => {
+      if (!mval('mre')) throw new Error('Room name is required');
+      const { error } = await sb.from('rooms').update({ name: mval('mre'), floor_id: $('#mrf2').value || null, room_type_id: $('#mrt2').value || null }).eq('id', r.id);
+      if (error) throw error; toast('Saved');
+    } });
+}
+
+/* ---------- counts and colours for the structure views ---------- */
+async function auditRows(before) {      // every page of audit_report (the server returns at most 1000 rows per request)
+  let out = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.rpc('audit_report', { p_before: before || null }).order('property_id').order('room_id', { nullsFirst: true }).order('room_name').range(from, from + 999);
+    if (error) throw error;
+    out = out.concat(data || []);
+    if (!data || data.length < 1000) return out;
+  }
+}
+async function structCounts() {
+  const prop = {}, room = {}, store = {};
+  (await auditRows(null)).forEach(r => {
+    const c = { total: Number(r.total), audited: Number(r.audited) };
+    const P = prop[r.property_id] = prop[r.property_id] || { total: 0, audited: 0 }; P.total += c.total; P.audited += c.audited;
+    if (r.room_id) room[r.room_id] = c; else if (r.in_store) store[r.property_id] = c;
+  });
+  return { prop, room, store };
+}
+const tName = id => id ? ((rtypeById(id) || {}).name || 'Unspecified') : 'Unspecified';
+const typeColor = id => { if (!id) return '#94a3b8'; const i = S.allRtypes.findIndex(t => t.id === id); return PALETTE[(i < 0 ? 0 : i) % PALETTE.length]; };
+const auditCol = c => (!c || !c.total) ? '#cbd5e1' : c.audited >= c.total ? C_OK : c.audited === 0 ? C_BAD : C_WARN;
+const sumC = list => list.reduce((n, c) => ({ total: n.total + (c ? c.total : 0), audited: n.audited + (c ? c.audited : 0) }), { total: 0, audited: 0 });
+const mkTS = () => ({ sel: null, open: {}, q: '', inactive: false, color: 'audit', counts: null });
+const TS = { settings: mkTS(), summary: mkTS() };
+
+/* ---------- Structure: Visual (tree on the left, details on the right) ---------- */
+async function renderStructure(root, o) {
+  const ro = !!o.ro, st = o.state, full = can('procurement');
+  root.innerHTML = '<p class="mute">Loading...</p>';
+  if (!st.counts) st.counts = await structCounts();
+  const C = st.counts;
+  const reload = async () => { await loadMaster(); S.types = null; st.counts = null; await renderStructure(root, o); };
+  const roomC = r => C.room[r.id] || { total: 0, audited: 0 };
+  const parse = k => k ? k.split(':') : [];
+
+  const draw = () => {
+    const props = (st.inactive ? S.allProps : S.props).slice().sort(natSort);
+    const rooms = st.inactive ? S.allRooms : S.rooms, floors = st.inactive ? S.allFloors : S.floors;
+    const rByP = {}, fByP = {};
+    rooms.forEach(r => (rByP[r.property_id] = rByP[r.property_id] || []).push(r));
+    floors.forEach(f => (fByP[f.property_id] = fByP[f.property_id] || []).push(f));
+    const q = st.q.trim().toLowerCase(), rmatch = r => !q || r.name.toLowerCase().includes(q);
+    const row = (lvl, key, label, x) => `<div class="tn l${lvl} ${st.sel === key ? 'sel' : ''} ${x.off ? 'off' : ''}" data-k="${esc(key)}" ${x.drag ? `draggable="true" data-drag="${x.drag}"` : ''} ${x.drop ? `data-drop="${x.drop}"` : ''}><span class="tc">${x.kids ? (x.open ? '&#9662;' : '&#9656;') : ''}</span><span class="dot" style="background:${x.col || '#cbd5e1'}"></span><span class="tl" title="${esc(label)}">${esc(label)}</span><span class="tb" title="assets">${x.n}</span></div>`;
+    const typeOrder = id => { const i = S.allRtypes.findIndex(t => t.id === id); return id ? (i < 0 ? 999 : i) : 1000; };
+
+    let tree = '';
+    props.forEach(p => {
+      const pr = rByP[p.id] || [], mrooms = pr.filter(rmatch);
+      if (q && !p.name.toLowerCase().includes(q) && !mrooms.length) return;
+      const pk = 'p:' + p.id, pOpen = q ? mrooms.length > 0 : !!st.open[pk];
+      const pc = C.prop[p.id] || { total: 0, audited: 0 };
+      tree += row(1, pk, p.name, { n: pc.total, col: auditCol(pc), open: pOpen, kids: true, off: !p.active });
+      if (!pOpen) return;
+      const fl = (fByP[p.id] || []).slice().sort((a, b) => a.sort - b.sort || natSort(a, b));
+      const known = new Set(fl.map(f => f.id));
+      const groups = fl.map(f => ({ f, key: f.id, rs: mrooms.filter(r => r.floor_id === f.id) }));
+      const loose = mrooms.filter(r => !r.floor_id || !known.has(r.floor_id));
+      if (loose.length || (!q && !fl.length && pr.some(r => !r.floor_id))) groups.push({ f: null, key: 'nf', rs: loose });
+      groups.forEach(g => {
+        const fk = `f:${p.id}:${g.key}`, fOpen = q ? g.rs.length > 0 : !!st.open[fk];
+        if (q && !g.rs.length) return;
+        const fc = sumC(g.rs.map(roomC));
+        tree += row(2, fk, g.f ? g.f.name : 'No floor', { n: fc.total, col: auditCol(fc), open: fOpen, kids: true, off: g.f && !g.f.active, drop: ro ? '' : `${p.id}:${g.key}` });
+        if (!fOpen) return;
+        const tids = [...new Set(g.rs.map(r => r.room_type_id || ''))].sort((a, b) => typeOrder(a) - typeOrder(b));
+        tids.forEach(tid => {
+          const rs = g.rs.filter(r => (r.room_type_id || '') === tid).sort(natSort);
+          const tk = `t:${p.id}:${g.key}:${tid || 'un'}`, tOpen = q ? true : !!st.open[tk], tc = sumC(rs.map(roomC));
+          tree += row(3, tk, tName(tid), { n: tc.total, col: typeColor(tid), open: tOpen, kids: true });
+          if (tOpen) rs.forEach(r => { tree += row(4, 'r:' + r.id, r.name, { n: roomC(r).total, col: auditCol(roomC(r)), off: !r.active, drag: ro ? '' : r.id }); });
+        });
+        if (!ro && (!g.f || g.f.active) && p.active) tree += `<div class="tadd l3"><button class="lnk" data-act="addrooms:${p.id}:${g.key}">+ Add rooms</button></div>`;
+      });
+      if (!ro && p.active) tree += `<div class="tadd l2"><input data-addfloor="${p.id}" placeholder="+ Add floor: type name, press Enter"></div>`;
+    });
+    if (!tree) tree = '<p class="mute" style="padding:8px">Nothing found.</p>';
+    $('#sttree', root).innerHTML = tree;
+    $('#stdet', root).innerHTML = detail();
+    afterDetail();
   };
+
+  const crumb = (parts) => `<div class="crumbs">${parts.map(([t, k]) => k ? `<a data-k="${esc(k)}">${esc(t)}</a>` : esc(t)).join(' &rsaquo; ')}</div>`;
+  const kv = items => `<div class="kv">${items.map(([a, b]) => `<div><span>${esc(a)}</span><b>${b}</b></div>`).join('')}</div>`;
+  const pctTxt = c => c.total ? Math.round(100 * c.audited / c.total) + '% audited' : 'no assets';
+  const tile = (key, name, sub, c, x) => `<button class="tile ${x && x.off ? 'off' : ''} ${x && x.big ? 'big' : ''}" data-k="${esc(key)}" ${x && x.drag ? `draggable="true" data-drag="${x.drag}"` : ''} style="border-left-color:${x && x.col || auditCol(c)}"><b>${esc(name)}</b><small>${sub}</small>${x && x.bar ? `<div class="mini"><i style="width:${c.total ? Math.round(100 * c.audited / c.total) : 0}%"></i></div>` : ''}</button>`;
+
+  const detail = () => {
+    const [kind, a, b, c3] = parse(st.sel);
+    if (!kind || (kind === 'p' && !propById(a)) || (kind === 'r' && !roomById(a))) {
+      const tot = sumC(Object.values(C.prop));
+      return `<div class="card"><h3>Overview</h3>${donut([['Audited', tot.audited, C_OK], ['Not audited', tot.total - tot.audited, C_BAD]], tot.total ? Math.round(100 * tot.audited / tot.total) + '%' : '-', 'audited')}
+        <p class="mute">Pick a property in the tree to see its floors. Then open a floor to see its rooms grouped by room type, and a room to see its assets. The number next to each name is its asset count; the dot shows audit progress (green all audited, amber partly, red none).${ro ? '' : ' Use the + rows in the tree, or the buttons here, to add floors and rooms. Drag a room onto another floor to move it.'}</p></div>`;
+    }
+    if (kind === 'p') {
+      const p = propById(a), pc = C.prop[a] || { total: 0, audited: 0 };
+      const fl = (st.inactive ? S.allFloors : S.floors).filter(f => f.property_id === a).sort((x, y) => x.sort - y.sort || natSort(x, y));
+      const rs = (st.inactive ? S.allRooms : S.rooms).filter(r => r.property_id === a);
+      const known = new Set(fl.map(f => f.id)), loose = rs.filter(r => !r.floor_id || !known.has(r.floor_id));
+      const fc = f => sumC(rs.filter(r => r.floor_id === f.id).map(roomC));
+      const sc = C.store[a] || { total: 0, audited: 0 };
+      return `<div class="card">${crumb([[p.name]])}${pageHead(esc(p.name) + (p.active ? '' : ' <span class="badge damaged">Deactivated</span>'),
+        ro ? '' : `${full ? `<button class="btn sec sm" data-act="editprop:${a}">Edit property</button>` : ''}${full ? `<button class="btn sec sm" data-act="${p.active ? 'off' : 'on'}:properties:${a}">${p.active ? 'Deactivate' : 'Reactivate'}</button>` : ''}${p.active ? `<button class="btn" data-act="addfloors:${a}">+ Add floors</button>` : ''}`)}
+        ${kv([['Assets', pc.total], ['Audited', pctTxt(pc)], ['Floors', fl.length], ['Rooms', rs.length], ['Store location', esc(p.store_location || '-')], ['Map pin / radius', (p.latitude != null ? 'Pin saved' : 'No pin') + ' &middot; ' + (p.audit_radius_m || 500) + ' m']])}
+        <h3>Floors</h3><div class="tiles">${fl.map(f => tile(`f:${a}:${f.id}`, f.name, `${rs.filter(r => r.floor_id === f.id).length} rooms &middot; ${fc(f).total} assets`, fc(f), { big: 1, bar: 1, off: !f.active })).join('')}
+        ${loose.length ? tile(`f:${a}:nf`, 'No floor', `${loose.length} rooms &middot; ${sumC(loose.map(roomC)).total} assets`, sumC(loose.map(roomC)), { big: 1, bar: 1 }) : ''}
+        ${sc.total ? `<div class="tile big" style="border-left-color:#94a3b8;cursor:default"><b>Store</b><small>${sc.total} assets</small></div>` : ''}${fl.length || loose.length ? '' : '<span class="mute">No floors yet.</span>'}</div></div>`;
+    }
+    if (kind === 'f' || kind === 't') {
+      const p = propById(a), f = b === 'nf' ? null : floorById(b);
+      const known = new Set((st.inactive ? S.allFloors : S.floors).filter(x => x.property_id === a).map(x => x.id));
+      const rs = (st.inactive ? S.allRooms : S.rooms).filter(r => r.property_id === a && (f ? r.floor_id === f.id : (!r.floor_id || !known.has(r.floor_id))));
+      const fcnt = sumC(rs.map(roomC));
+      const tids = [...new Set(rs.map(r => r.room_type_id || ''))].sort((x, y) => (x ? S.allRtypes.findIndex(t => t.id === x) : 1e3) - (y ? S.allRtypes.findIndex(t => t.id === y) : 1e3));
+      const legend = st.color === 'audit'
+        ? [[C_OK, 'All audited'], [C_WARN, 'Partly audited'], [C_BAD, 'Not audited'], ['#cbd5e1', 'No assets']]
+        : tids.map(t => [typeColor(t), tName(t)]);
+      const active = p && p.active && (!f || f.active);
+      return `<div class="card">${crumb([[p.name, 'p:' + a], [f ? f.name : 'No floor']])}${pageHead(esc(f ? f.name : 'No floor') + (f && !f.active ? ' <span class="badge damaged">Deactivated</span>' : ''),
+        ro ? '' : `${f ? `<button class="btn sec sm" data-act="editfloor:${f.id}">Rename</button><button class="btn sec sm" data-act="${f.active ? 'off' : 'on'}:floors:${f.id}">${f.active ? 'Deactivate' : 'Reactivate'}</button>` : ''}${active ? `<button class="btn" data-act="addrooms:${a}:${b}">+ Add rooms</button>` : ''}`)}
+        ${kv([['Rooms', rs.length], ['Assets', fcnt.total], ['Audited', pctTxt(fcnt)]])}
+        <div class="ph" style="margin:12px 0 0"><h3 style="margin:0">Rooms by type</h3><div class="pa"><span class="mute" style="font-size:13px">Colour by</span><div class="seg"><button data-color="audit" class="${st.color === 'audit' ? 'on' : ''}">Audit status</button><button data-color="type" class="${st.color === 'type' ? 'on' : ''}">Room type</button></div></div></div>
+        <div class="legend">${legend.map(l => `<span><i style="background:${l[0]}"></i>${esc(l[1])}</span>`).join('')}</div>
+        ${tids.map(t => { const g = rs.filter(r => (r.room_type_id || '') === t).sort(natSort); return `<h3>${esc(tName(t))} <span class="mute">(${g.length})</span></h3><div class="tiles">${g.map(r => tile('r:' + r.id, r.name, roomC(r).total + ' assets', roomC(r), { col: st.color === 'type' ? typeColor(t) : auditCol(roomC(r)), off: !r.active, drag: ro ? '' : r.id })).join('')}</div>`; }).join('') || '<p class="mute">No rooms on this floor yet.</p>'}</div>`;
+    }
+    const r = roomById(a), p = propById(r.property_id), f = r.floor_id ? floorById(r.floor_id) : null, rc = roomC(r);
+    return `<div class="card">${crumb([[p.name, 'p:' + p.id], [f ? f.name : 'No floor', `f:${p.id}:${f ? f.id : 'nf'}`], [tName(r.room_type_id)], [r.name]])}${pageHead(esc(r.name) + (r.active ? '' : ' <span class="badge damaged">Deactivated</span>'),
+      `${ro ? '' : `<button class="btn sec sm" data-act="editroom:${r.id}">Edit room</button><button class="btn sec sm" data-act="${r.active ? 'off' : 'on'}:rooms:${r.id}">${r.active ? 'Deactivate' : 'Reactivate'}</button>`}<button class="btn" data-act="openlist:${r.id}">Open in Assets list</button>`)}
+      ${kv([['Room type', esc(tName(r.room_type_id))], ['Floor', esc(f ? f.name : 'No floor')], ['Assets', rc.total], ['Audited', pctTxt(rc)]])}
+      <h3>Assets in this room</h3><div id="ra" class="tw"><p class="mute">Loading...</p></div></div>`;
+  };
+
+  const afterDetail = async () => {
+    const [kind, rid] = parse(st.sel);
+    if (kind !== 'r' || !roomById(rid)) return;
+    const box = $('#ra', root); if (!box) return;
+    const { data, count, error } = await sb.from('active_assets').select('id,tag_no,item_type,name,status,last_audited_at', { count: 'exact' }).eq('room_id', rid).eq('in_store', false).order('tag_no').limit(100);
+    if (st.sel !== 'r:' + rid || !$('#ra', root)) return;
+    if (error) { $('#ra', root).innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
+    $('#ra', root).innerHTML = data.length
+      ? `<p class="mute">${count > data.length ? `Showing ${data.length} of ${count}. Use Open in Assets list for all.` : `${count} asset(s).`}</p><table><thead><tr><th>Tag</th><th>Item</th><th>Status</th><th>Audited</th></tr></thead><tbody>${data.map(a => `<tr class="clk" data-id="${a.id}"><td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${badge(a.status)}</td><td>${a.last_audited_at ? esc(new Date(a.last_audited_at).toLocaleDateString()) : '<span class="mute">never</span>'}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="mute">No assets in this room yet.</p>';
+  };
+
+  const reveal = key => {      // open every level above a node so it is visible in the tree
+    const [kind, a, b] = parse(key);
+    if (kind === 'r') { const r = roomById(a); if (!r) return; const fk = r.floor_id && floorById(r.floor_id) ? r.floor_id : 'nf'; st.open['p:' + r.property_id] = st.open[`f:${r.property_id}:${fk}`] = st.open[`t:${r.property_id}:${fk}:${r.room_type_id || 'un'}`] = true; }
+    else if (kind === 'f') st.open['p:' + a] = st.open[key] = true;
+    else if (kind === 'p') st.open[key] = true;
+  };
+  const choose = key => {
+    if (st.sel === key && key[0] !== 'r' && !st.q) st.open[key] = !st.open[key]; else { st.sel = key; reveal(key); }
+    draw();
+    if (window.innerWidth <= 760) $('#stdet', root).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  root.innerHTML = `<div class="st"><div class="stl"><div class="top"><input id="stq" placeholder="Search property or room" value="${esc(st.q)}"><label><input type="checkbox" id="sti" ${st.inactive ? 'checked' : ''}> deactivated</label></div><div id="sttree"></div></div><div class="std" id="stdet"></div></div>`;
+  $('#stq', root).oninput = e => { st.q = e.target.value; const pos = e.target.selectionStart; draw(); const i = $('#stq', root); i.focus(); i.setSelectionRange(pos, pos); };
+  $('#sti', root).onchange = e => { st.inactive = e.target.checked; draw(); };
+
+  const doAct = async act => {
+    const [what, x, y, z] = act.split(':');
+    if (what === 'addfloors') mFloors(x, reload);
+    else if (what === 'addrooms') mRooms(x, y === 'nf' ? '' : y, '', reload);
+    else if (what === 'editprop') mProp(propById(x), reload);
+    else if (what === 'editfloor') mFloorEdit(floorById(x), reload);
+    else if (what === 'editroom') mRoomEdit(roomById(x), reload);
+    else if (what === 'off' || what === 'on') {
+      const rec = x === 'properties' ? propById(y) : x === 'floors' ? floorById(y) : roomById(y);
+      await setActive(x, y, what === 'on', reload, `the ${x === 'properties' ? 'property' : x === 'floors' ? 'floor' : 'room'} "${rec ? rec.name : ''}"`);
+    }
+    else if (what === 'openlist') { const r = roomById(x); resetList({ fp: r.property_id, fr: r.id, frn: r.name }); go('#/assets'); }
+  };
+  root.onclick = e => {
+    const act = e.target.closest('[data-act]'); if (act) { e.preventDefault(); return void doAct(act.dataset.act).catch(fail); }
+    const col = e.target.closest('[data-color]'); if (col) { st.color = col.dataset.color; return draw(); }
+    const tr = e.target.closest('tr[data-id]'); if (tr) return go('#/asset/' + tr.dataset.id);
+    if (e.target.closest('input,.lnk')) return;
+    const k = e.target.closest('[data-k]'); if (k) choose(k.dataset.k);
+  };
+  root.onkeydown = async e => {
+    const inp = e.target.closest('[data-addfloor]');
+    if (!inp || e.key !== 'Enter') return;
+    e.preventDefault();
+    try { await addFloors(inp.dataset.addfloor, inp.value); st.open['p:' + inp.dataset.addfloor] = true; await reload(); } catch (er) { fail(er); }
+  };
+  if (!ro) {       // drag a room onto another floor of the same property
+    root.ondragstart = e => { const d = e.target.closest('[data-drag]'); if (d) { e.dataTransfer.setData('text/plain', d.dataset.drag); e.dataTransfer.effectAllowed = 'move'; } };
+    root.ondragover = e => { const d = e.target.closest('[data-drop]'); root.querySelectorAll('.tn.drop').forEach(x => x.classList.remove('drop')); if (d) { e.preventDefault(); d.classList.add('drop'); } };
+    root.ondrop = async e => {
+      const d = e.target.closest('[data-drop]'); if (!d) return; e.preventDefault(); d.classList.remove('drop');
+      const r = roomById(e.dataTransfer.getData('text/plain')); if (!r) return;
+      const [pid, fid] = d.dataset.drop.split(':');
+      if (r.property_id !== pid) return fail(new Error('A room can only move to a floor of its own property.'));
+      const newF = fid === 'nf' ? null : fid;
+      if ((r.floor_id || null) === newF) return;
+      const { error } = await sb.from('rooms').update({ floor_id: newF }).eq('id', r.id);
+      if (error) return fail(error);
+      toast(`${r.name} moved to ${newF ? floorById(newF).name : 'No floor'}`); st.sel = 'r:' + r.id; await reload();
+    };
+  }
+  if (st.sel) reveal(st.sel);
+  draw();
+}
+
+/* ---------- Structure: List (tables and pop-up forms) ---------- */
+async function structList(box, reload) {
+  const full = can('procurement');
+  if (!['props', 'floors', 'rooms'].includes(SET.ltab)) SET.ltab = 'props';
+  if (!SET.lprop || !propById(SET.lprop)) SET.lprop = (S.props[0] || {}).id || '';
+  const C = await structCounts();
+  const sorted = S.allProps.slice().sort(natSort), pid = SET.lprop;
+  const propSel = `<div class="ph" style="margin:0 0 8px"><div class="pa" style="margin-left:0"><span class="mute">Property</span><select id="lpsel">${sorted.map(p => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}${p.active ? '' : ' (deactivated)'}</option>`).join('')}</select></div></div>`;
+  const tog = (table, o) => `<button class="btn sec sm" data-tg="${table}:${o.id}:${o.active ? 0 : 1}">${o.active ? 'Deactivate' : 'Reactivate'}</button>`;
+  const off = o => o.active ? '' : ' <span class="badge damaged">Deactivated</span>';
+  let html = `<div class="tabs2">${[['props', 'Properties'], ['floors', 'Floors'], ['rooms', 'Rooms']].map(t => `<button class="chip ${SET.ltab === t[0] ? 'on' : ''}" data-lt="${t[0]}">${t[1]}</button>`).join('')}</div>`;
+  if (SET.ltab === 'props') {
+    html += `<div class="tw"><table><thead><tr><th>Property</th><th>Store location</th><th>Map pin / radius</th><th class="num">Floors</th><th class="num">Rooms</th><th class="num">Assets</th><th></th></tr></thead><tbody>${sorted.map(p => `<tr class="${p.active ? '' : 'off'}"><td>${esc(p.name)}${off(p)}</td><td>${esc(p.store_location || '-')}</td><td>${p.latitude != null ? 'Pin saved' : 'No pin'} &middot; ${p.audit_radius_m || 500} m</td><td class="num">${S.floors.filter(f => f.property_id === p.id).length}</td><td class="num">${S.rooms.filter(r => r.property_id === p.id).length}</td><td class="num">${(C.prop[p.id] || { total: 0 }).total}</td><td class="num">${full ? `<button class="btn sec sm" data-ep="${p.id}">Edit</button> ${tog('properties', p)}` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="mute">No properties yet.</td></tr>'}</tbody></table></div>`;
+  } else if (SET.ltab === 'floors') {
+    const fl = S.allFloors.filter(f => f.property_id === pid).sort((a, b) => a.sort - b.sort || natSort(a, b));
+    html += propSel + `<div class="tw"><table><thead><tr><th>Floor</th><th class="num">Active rooms</th><th class="num">Assets</th><th></th></tr></thead><tbody>${fl.map(f => { const rs = S.rooms.filter(r => r.floor_id === f.id); return `<tr class="${f.active ? '' : 'off'}"><td>${esc(f.name)}${off(f)}</td><td class="num">${rs.length}</td><td class="num">${sumC(rs.map(r => C.room[r.id])).total}</td><td class="num"><button class="btn sec sm" data-ef="${f.id}">Rename</button> ${tog('floors', f)}</td></tr>`; }).join('') || '<tr><td colspan="4" class="mute">No floors yet.</td></tr>'}</tbody></table></div>`;
+  } else {
+    const rs = S.allRooms.filter(r => r.property_id === pid).sort(natSort);
+    html += propSel + `<div class="tw"><table><thead><tr><th>Room</th><th>Floor</th><th>Room type</th><th class="num">Assets</th><th></th></tr></thead><tbody>${rs.map(r => `<tr class="${r.active ? '' : 'off'}"><td>${esc(r.name)}${off(r)}</td><td>${r.floor_id ? esc((floorById(r.floor_id) || {}).name || '-') : '<span class="mute">no floor</span>'}</td><td>${esc(tName(r.room_type_id))}</td><td class="num">${(C.room[r.id] || { total: 0 }).total}</td><td class="num"><button class="btn sec sm" data-er="${r.id}">Edit</button> ${tog('rooms', r)}</td></tr>`).join('') || '<tr><td colspan="5" class="mute">No rooms yet.</td></tr>'}</tbody></table></div>`;
+  }
+  box.innerHTML = html;
+  box.querySelectorAll('[data-lt]').forEach(b => b.onclick = () => { SET.ltab = b.dataset.lt; viewSettings(); });
+  if ($('#lpsel')) $('#lpsel').onchange = e => { SET.lprop = e.target.value; viewSettings(); };
+  box.querySelectorAll('[data-ep]').forEach(b => b.onclick = () => mProp(propById(b.dataset.ep), reload));
+  box.querySelectorAll('[data-ef]').forEach(b => b.onclick = () => mFloorEdit(floorById(b.dataset.ef), reload));
+  box.querySelectorAll('[data-er]').forEach(b => b.onclick = () => mRoomEdit(roomById(b.dataset.er), reload));
+  box.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { const [t, id, on] = b.dataset.tg.split(':'); setActive(t, id, on === '1', reload, 'this').catch(fail); });
 }
 
 /* ---------- Settings ---------- */
-const SB_TABS = [['company', 'Company'], ['props', 'Properties'], ['floors', 'Floors'], ['rooms', 'Rooms'], ['rtypes', 'Room types'], ['cats', 'Asset categories'], ['assets', 'Assets'], ['import', 'Import'], ['users', 'Users']];
+const SB_TABS = [['struct', 'Structure'], ['company', 'Company'], ['rtypes', 'Room types'], ['cats', 'Asset categories'], ['assets', 'Assets'], ['import', 'Import'], ['users', 'Users']];
 const sbar = active => canEdit() ? `<div class="card"><h2>Settings</h2><div class="chips">${SB_TABS.filter(t => t[0] !== 'users' || can('procurement')).map(t => `<button class="chip ${active === t[0] ? 'on' : ''}" data-sb="${t[0]}">${t[1]}</button>`).join('')}</div></div>` : '';
 function wireSbar() {
   document.querySelectorAll('[data-sb]').forEach(b => b.onclick = () => {
@@ -1379,170 +1728,135 @@ function wireSbar() {
   });
 }
 function resetList(o) { Object.assign(L, { page: 0, q: '', fp: '', ft: '', fs: '', fa: '', fd: '', fr: '', frn: '', fi: false }, o || {}); }
-const SET = { tab: 'company', prop: '', floor: '' };
+const SET = { tab: 'struct', view: lsGet('am_struct_view', 'visual'), ltab: 'props', lprop: '' };
 const natSort = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
+
 async function viewSettings() {
   const full = can('procurement');
-  const reload = async () => { await loadMaster(); S.types = null; viewSettings(); };
-  const act = (active, id, table, label) => `<button class="btn sec sm" data-tog="${table}:${id}:${active ? 0 : 1}">${active ? 'Deactivate' : 'Reactivate'}</button>`;
-  const propOpts = (sel, all) => (all ? S.allProps : S.props).map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}${p.active ? '' : ' (deactivated)'}</option>`).join('');
-  if (SET.tab === 'users' && !full) SET.tab = 'company';
+  if (['props', 'floors', 'rooms'].includes(SET.tab)) SET.tab = 'struct';
+  if (SET.tab === 'users' && !full) SET.tab = 'struct';
   view.innerHTML = sbar(SET.tab) + `<p class="mute" style="margin:0 4px 8px">Nothing is ever deleted here. Deactivate hides it everywhere; Reactivate brings it back. ${full ? '' : 'Company and property details can only be changed by Procurement.'}</p><div id="sbody"></div>`;
   wireSbar();
   const body = $('#sbody');
-  const wireToggles = () => body.querySelectorAll('[data-tog]').forEach(b => b.onclick = async () => {
-    const [table, id, on] = b.dataset.tog.split(':');
-    if (on === '0' && !confirm('Deactivate this? It will be hidden everywhere until reactivated.')) return;
-    const { error } = await sb.from(table).update({ active: on === '1' }).eq('id', id);
-    if (error) return fail(error);
-    toast(on === '1' ? 'Reactivated' : 'Deactivated'); reload();
-  });
-  const list = (rows, cols) => `<div class="tw"><table><thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}<th></th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="mute">Nothing yet.</td></tr>'}</tbody></table></div>`;
-
-  if (SET.tab === 'company') {
-    const c = S.company || {};
-    body.innerHTML = `<div class="card"><h3>Company setup</h3><div class="row">
-      <div><label>Company name</label><input id="cn" value="${esc(c.name || '')}" ${full ? '' : 'disabled'}></div>
-      <div><label>GST number</label><input id="cg" value="${esc(c.gst || '')}" ${full ? '' : 'disabled'}></div>
-      <div><label>Heading printed on QR labels</label><input id="cl" value="${esc(c.label_title || LABEL_TITLE)}" ${full ? '' : 'disabled'}></div></div>
-      ${full ? '<button class="btn" id="csave">Save</button>' : ''}</div>`;
-    if (full) $('#csave').onclick = async () => {
-      const { error } = await sb.from('company').update({ name: $('#cn').value.trim() || 'CLSPL', gst: $('#cg').value.trim() || null, label_title: $('#cl').value.trim() || LABEL_TITLE, updated_at: new Date().toISOString() }).eq('id', 1);
-      if (error) return fail(error); toast('Saved'); reload();
-    };
-  } else if (SET.tab === 'props') {
-    body.innerHTML = `<div class="card"><h3>Properties</h3>${list(S.allProps.slice().sort(natSort).map(p => `<tr class="${p.active ? '' : 'off'}"><td>${esc(p.name)}${p.active ? '' : ' <span class="badge damaged">Deactivated</span>'}</td><td>${esc(p.store_location || '-')}</td><td>${p.latitude != null ? 'Pin saved' : 'No pin'} &middot; ${p.audit_radius_m || 500} m</td><td>${full ? `<button class="btn sec sm" data-ep="${p.id}">Edit</button> ${act(p.active, p.id, 'properties')}` : ''}</td></tr>`).join(''), ['Name', 'Store location', 'Map pin / radius'])}</div>
-      ${full ? `<div class="card"><h3 id="ph">Add property</h3>${propFormHtml}</div>` : ''}`;
-    if (full) {
-      wirePropForm(null, reload);
-      body.querySelectorAll('[data-ep]').forEach(b => b.onclick = () => { const p = propById(b.dataset.ep); $('#ph').textContent = 'Edit ' + p.name; wirePropForm(p, reload); $('#ph').scrollIntoView(); });
-    }
-  } else if (SET.tab === 'floors') {
-    if (!SET.prop && S.props[0]) SET.prop = S.props[0].id;
-    const fl = S.allFloors.filter(f => f.property_id === SET.prop).sort((a, b) => a.sort - b.sort || natSort(a, b));
-    body.innerHTML = `<div class="card"><h3>Floors</h3><label>Property</label><select id="sp">${propOpts(SET.prop)}</select>
-      ${list(fl.map(f => `<tr class="${f.active ? '' : 'off'}"><td>${esc(f.name)}${f.active ? '' : ' <span class="badge damaged">Deactivated</span>'}</td><td>${S.allRooms.filter(r => r.floor_id === f.id && r.active).length} rooms</td><td>${act(f.active, f.id, 'floors')}</td></tr>`).join(''), ['Floor', 'Active rooms'])}</div>
-      <div class="card"><h3>Add floors</h3><label>Floor names (commas or new lines)</label><textarea id="fn" placeholder="Ground, 1st floor, 2nd floor, Terrace"></textarea><button class="btn" id="fadd">Add floors</button></div>`;
-    $('#sp').onchange = () => { SET.prop = $('#sp').value; viewSettings(); };
-    $('#fadd').onclick = async () => {
-      const names = [...new Set($('#fn').value.split(/[,\n]/).map(x => x.trim()).filter(Boolean))];
-      if (!SET.prop || !names.length) return fail(new Error('Choose a property and type floor names'));
-      const base = fl.length;
-      const { error } = await sb.from('floors').upsert(names.map((n, i) => ({ property_id: SET.prop, name: n, sort: base + i })), { onConflict: 'property_id,name', ignoreDuplicates: true });
-      if (error) return fail(error); toast(names.length + ' floor(s) added'); reload();
-    };
-  } else if (SET.tab === 'rooms') {
-    if (!SET.prop && S.props[0]) SET.prop = S.props[0].id;
-    const fls = S.floors.filter(f => f.property_id === SET.prop).sort((a, b) => a.sort - b.sort);
-    const rs = S.allRooms.filter(r => r.property_id === SET.prop).sort(natSort);
-    body.innerHTML = `<div class="card"><h3>Create rooms</h3><div class="row">
-      <div><label>1. Property</label><select id="rp">${propOpts(SET.prop)}</select></div>
-      <div><label>2. Floor</label><select id="rf"><option value="">No floor</option>${fls.map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join('')}</select></div>
-      <div><label>3. Room type</label><select id="rt"><option value="">Not set</option>${S.rtypes.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div></div>
-      <label>4. Room numbers / names (commas or new lines; 201-210 makes ten rooms)</label><textarea id="rn" placeholder="101, 102, 201-210, Lobby"></textarea>
-      <button class="btn" id="radd">Create rooms</button></div>
-      <div class="card"><h3>Rooms in this property (${rs.filter(r => r.active).length} active)</h3>
-      ${list(rs.map(r => `<tr class="${r.active ? '' : 'off'}"><td>${esc(r.name)}${r.active ? '' : ' <span class="badge damaged">Deactivated</span>'}</td><td>${r.floor_id ? esc((floorById(r.floor_id) || {}).name || '-') : '<span class="mute">no floor</span>'}</td><td>${r.room_type_id ? esc((rtypeById(r.room_type_id) || {}).name || '-') : '<span class="mute">-</span>'}</td><td><button class="btn sec sm" data-er="${r.id}">Set floor/type</button> ${act(r.active, r.id, 'rooms')}</td></tr>`).join(''), ['Room', 'Floor', 'Type'])}</div><div id="redit"></div>`;
-    $('#rp').onchange = () => { SET.prop = $('#rp').value; viewSettings(); };
-    $('#radd').onclick = async () => {
-      const names = expandNames($('#rn').value);
-      if (!SET.prop || !names.length) return fail(new Error('Choose a property and type room names'));
-      const row = n => ({ property_id: SET.prop, name: n, floor_id: $('#rf').value || null, room_type_id: $('#rt').value || null });
-      for (let i = 0; i < names.length; i += CHUNK) {
-        const { error } = await sb.from('rooms').upsert(names.slice(i, i + CHUNK).map(row), { onConflict: 'property_id,name' });
-        if (error) return fail(error);
-      }
-      toast(names.length + ' room(s) saved'); reload();
-    };
-    body.querySelectorAll('[data-er]').forEach(b => b.onclick = () => {
-      const r = roomById(b.dataset.er);
-      $('#redit').innerHTML = `<div class="card"><h3>Room ${esc(r.name)}</h3><div class="row">
-        <div><label>Floor</label><select id="ef"><option value="">No floor</option>${fls.map(f => `<option value="${f.id}" ${f.id === r.floor_id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}</select></div>
-        <div><label>Room type</label><select id="et"><option value="">Not set</option>${S.rtypes.map(t => `<option value="${t.id}" ${t.id === r.room_type_id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div></div>
-        <button class="btn" id="esave">Save</button></div>`;
-      $('#esave').onclick = async () => {
-        const { error } = await sb.from('rooms').update({ floor_id: $('#ef').value || null, room_type_id: $('#et').value || null }).eq('id', r.id);
-        if (error) return fail(error); toast('Saved'); reload();
-      };
-      $('#redit').scrollIntoView();
-    });
-  } else if (SET.tab === 'rtypes') {
-    body.innerHTML = `<div class="card"><h3>Room types</h3>${list(S.allRtypes.map(t => `<tr class="${t.active ? '' : 'off'}"><td>${esc(t.name)}${t.active ? '' : ' <span class="badge damaged">Deactivated</span>'}</td><td>${act(t.active, t.id, 'room_types')}</td></tr>`).join(''), ['Type'])}</div>
-      <div class="card"><h3>Add room type</h3><input id="tn" placeholder="e.g. 5 BHK"><button class="btn" id="tadd">Add</button></div>`;
-    $('#tadd').onclick = async () => {
-      const n = $('#tn').value.trim(); if (!n) return;
-      const { error } = await sb.from('room_types').insert({ name: n, sort: S.allRtypes.length + 1 });
-      if (error) return fail(error); toast('Added'); reload();
-    };
-  } else if (SET.tab === 'users') {
-    await settingsUsers(body);
-  } else {
-    body.innerHTML = `<div class="card"><h3>Asset categories and items</h3><p class="mute">Each item belongs to one category (for example Furniture: Chair, Table). Deactivated items stay on old assets but cannot be picked for new ones.</p>
-      ${S.allCats.map(c => `<div style="margin:10px 0"><b>${esc(c.name)}</b> ${c.active ? '' : '<span class="badge damaged">Deactivated</span>'} ${act(c.active, c.id, 'asset_categories')}<div style="margin-top:4px">${S.allItems.filter(i => i.category_id === c.id).sort(natSort).map(i => `<span class="badge ${i.active ? 'working' : 'damaged'}" style="margin:2px">${esc(i.name)} <a href="#" data-tog="asset_items:${i.id}:${i.active ? 0 : 1}" style="color:inherit" title="${i.active ? 'Deactivate' : 'Reactivate'}">${i.active ? 'x' : 'undo'}</a></span>`).join('') || '<span class="mute">No items</span>'}</div></div>`).join('') || '<p class="mute">No categories yet.</p>'}</div>
-      <div class="card"><h3>Add category</h3><input id="cn" placeholder="e.g. Furniture"><button class="btn" id="cadd">Add category</button></div>
-      <div class="card"><h3>Add items</h3><label>Category</label><select id="ic">${S.cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>
-      <label>Item names (commas or new lines)</label><textarea id="in" placeholder="Chair, Table, Sofa"></textarea><button class="btn" id="iadd">Add items</button></div>`;
-    body.querySelectorAll('a[data-tog]').forEach(a => a.onclick = e => e.preventDefault());
-    $('#cadd').onclick = async () => {
-      const n = $('#cn').value.trim(); if (!n) return;
-      const { error } = await sb.from('asset_categories').insert({ name: n, sort: S.allCats.length + 1 });
-      if (error) return fail(error); toast('Added'); reload();
-    };
-    $('#iadd').onclick = async () => {
-      const names = [...new Set($('#in').value.split(/[,\n]/).map(x => x.trim()).filter(Boolean))];
-      if (!$('#ic').value || !names.length) return fail(new Error('Choose a category and type item names'));
-      const { error } = await sb.from('asset_items').upsert(names.map(n => ({ category_id: $('#ic').value, name: n })), { onConflict: 'category_id,name', ignoreDuplicates: true });
-      if (error) return fail(error); toast(names.length + ' item(s) added'); reload();
-    };
-  }
-  wireToggles();
+  const reload = async () => { await loadMaster(); S.types = null; await viewSettings(); };
+  try {
+    if (SET.tab === 'struct') await settingsStructure(body, full, reload);
+    else if (SET.tab === 'company') settingsCompany(body, full, reload);
+    else if (SET.tab === 'rtypes') settingsRtypes(body, reload);
+    else if (SET.tab === 'cats') settingsCats(body, reload);
+    else if (SET.tab === 'users') await settingsUsers(body, reload);
+  } catch (e) { fail(e); }
 }
 
-async function settingsUsers(body) {
+async function settingsStructure(body, full, reload) {
+  const vis = SET.view !== 'list';
+  const addLabel = vis ? '+ Add property' : SET.ltab === 'floors' ? '+ Add floors' : SET.ltab === 'rooms' ? '+ Add rooms' : '+ Add property';
+  const canAdd = vis || SET.ltab !== 'props' ? (vis ? full : true) : full;
+  body.innerHTML = `<div class="card">${pageHead('Structure', `<div class="seg"><button data-v="visual" class="${vis ? 'on' : ''}">Visual</button><button data-v="list" class="${vis ? '' : 'on'}">List</button></div>${canAdd ? addBtn('stadd', addLabel) : ''}`)}
+    <p class="mute" style="margin-top:0">Property &rarr; Floor &rarr; Room type &rarr; Room &rarr; Asset.</p><div id="stbox"></div></div>`;
+  body.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { SET.view = b.dataset.v; lsSet('am_struct_view', SET.view); settingsStructure(body, full, reload).catch(fail); });
+  if ($('#stadd')) $('#stadd').onclick = () => {
+    if (vis || SET.ltab === 'props') mProp(null, reload);
+    else if (SET.ltab === 'floors') { if (!SET.lprop) return fail(new Error('Add a property first')); mFloors(SET.lprop, reload); }
+    else mRooms(SET.lprop, '', '', reload);
+  };
+  if (vis) await renderStructure($('#stbox'), { ro: false, state: TS.settings });
+  else await structList($('#stbox'), reload);
+}
+
+function settingsCompany(body, full, reload) {
+  const c = S.company || {};
+  body.innerHTML = `<div class="card">${pageHead('Company setup', full ? addBtn('ced', 'Edit') : '')}
+    <div class="kv"><div><span>Company name</span><b>${esc(c.name || '-')}</b></div><div><span>GST number</span><b>${esc(c.gst || '-')}</b></div><div><span>Heading printed on QR labels</span><b>${esc(c.label_title || LABEL_TITLE)}</b></div></div></div>`;
+  if (full) $('#ced').onclick = () => modal({
+    title: 'Edit company', after: reload,
+    body: `<label>Company name</label><input id="mcn" value="${esc(c.name || '')}"><label>GST number</label><input id="mcg" value="${esc(c.gst || '')}"><label>Heading printed on QR labels</label><input id="mcl" value="${esc(c.label_title || LABEL_TITLE)}">`,
+    onSave: async () => {
+      const { error } = await sb.from('company').update({ name: mval('mcn') || 'CLSPL', gst: mval('mcg') || null, label_title: mval('mcl') || LABEL_TITLE, updated_at: new Date().toISOString() }).eq('id', 1);
+      if (error) throw error; toast('Saved');
+    }
+  });
+}
+
+function settingsRtypes(body, reload) {
+  body.innerHTML = `<div class="card">${pageHead('Room types', addBtn('rtadd', '+ Add room type'))}
+    <p class="mute" style="margin-top:0">A room type (for example 1 BHK) is chosen for each room. It sits between Floor and Room in the structure, so you can pick rooms by type when assigning assets.</p>
+    <div class="tw"><table><thead><tr><th>Type</th><th class="num">Active rooms</th><th></th></tr></thead><tbody>${S.allRtypes.map(t => `<tr class="${t.active ? '' : 'off'}"><td>${esc(t.name)}${t.active ? '' : ' <span class="badge damaged">Deactivated</span>'}</td><td class="num">${S.rooms.filter(r => r.room_type_id === t.id).length}</td><td class="num"><button class="btn sec sm" data-rn="${t.id}">Rename</button> <button class="btn sec sm" data-tg="${t.id}:${t.active ? 0 : 1}">${t.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('') || '<tr><td colspan="3" class="mute">Nothing yet.</td></tr>'}</tbody></table></div></div>`;
+  $('#rtadd').onclick = () => modal({ title: 'Add room type', after: reload, body: '<label>Room type name *</label><input id="mtn" placeholder="e.g. 5 BHK">',
+    onSave: async () => { if (!mval('mtn')) throw new Error('Type a name'); const { error } = await sb.from('room_types').insert({ name: mval('mtn'), sort: S.allRtypes.length + 1 }); if (error) throw error; toast('Added'); } });
+  body.querySelectorAll('[data-rn]').forEach(b => b.onclick = () => { const t = rtypeById(b.dataset.rn); modal({ title: 'Rename room type', after: reload, body: `<label>Room type name *</label><input id="mtn" value="${esc(t.name)}">`,
+    onSave: async () => { if (!mval('mtn')) throw new Error('Type a name'); const { error } = await sb.from('room_types').update({ name: mval('mtn') }).eq('id', t.id); if (error) throw error; toast('Saved'); } }); });
+  body.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { const [id, on] = b.dataset.tg.split(':'); setActive('room_types', id, on === '1', reload, 'this room type').catch(fail); });
+}
+
+function settingsCats(body, reload) {
+  body.innerHTML = `<div class="card">${pageHead('Asset categories and items', `<button class="btn sec" id="itadd" style="margin:0">+ Add items</button>${addBtn('cgadd', '+ Add category')}`)}
+    <p class="mute" style="margin-top:0">Each item belongs to one category (for example Furniture: Chair, Table). Deactivated items stay on old assets but cannot be picked for new ones.</p>
+    <div class="tw"><table><thead><tr><th>Category</th><th>Items</th><th></th></tr></thead><tbody>${S.allCats.map(c => `<tr class="${c.active ? '' : 'off'}"><td>${esc(c.name)}${c.active ? '' : ' <span class="badge damaged">Deactivated</span>'}</td>
+      <td>${S.allItems.filter(i => i.category_id === c.id).sort(natSort).map(i => `<span class="badge ${i.active ? 'working' : 'damaged'}" style="margin:2px">${esc(i.name)} <a href="#" data-it="${i.id}:${i.active ? 0 : 1}" style="color:inherit" title="${i.active ? 'Deactivate' : 'Reactivate'}">${i.active ? 'x' : 'undo'}</a></span>`).join('') || '<span class="mute">No items</span>'}</td>
+      <td class="num"><button class="btn sec sm" data-tg="${c.id}:${c.active ? 0 : 1}">${c.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('') || '<tr><td colspan="3" class="mute">No categories yet.</td></tr>'}</tbody></table></div></div>`;
+  $('#cgadd').onclick = () => modal({ title: 'Add category', after: reload, body: '<label>Category name *</label><input id="mcn2" placeholder="e.g. Furniture">',
+    onSave: async () => { if (!mval('mcn2')) throw new Error('Type a name'); const { error } = await sb.from('asset_categories').insert({ name: mval('mcn2'), sort: S.allCats.length + 1 }); if (error) throw error; toast('Added'); } });
+  $('#itadd').onclick = () => modal({ title: 'Add items', after: reload, save: 'Add items',
+    body: `<label>Category</label><select id="mic">${S.cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><label>Item names (commas or new lines)</label><textarea id="min" placeholder="Chair, Table, Sofa"></textarea>`,
+    onSave: async () => {
+      const names = splitNames($('#min').value);
+      if (!$('#mic').value || !names.length) throw new Error('Choose a category and type item names');
+      const { error } = await sb.from('asset_items').upsert(names.map(n => ({ category_id: $('#mic').value, name: n })), { onConflict: 'category_id,name', ignoreDuplicates: true });
+      if (error) throw error; toast(names.length + ' item(s) added');
+    } });
+  body.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { const [id, on] = b.dataset.tg.split(':'); setActive('asset_categories', id, on === '1', reload, 'this category').catch(fail); });
+  body.querySelectorAll('a[data-it]').forEach(a => a.onclick = e => { e.preventDefault(); const [id, on] = a.dataset.it.split(':'); setActive('asset_items', id, on === '1', reload, 'this item').catch(fail); });
+}
+
+async function settingsUsers(body, reload) {
   const { data: raw, error } = await sb.from('profiles').select('*').order('created_at'); if (error) throw error;
   const data = raw.filter(u => u.role === 'pending' && !u.blocked).concat(raw.filter(u => u.role !== 'pending' || u.blocked));
   const call = async (payload, okMsg) => {
     const { data: res, error: er } = await sb.functions.invoke('admin-users', { body: payload });
     let msg = res && res.error;
     if (er && !msg) { try { msg = (await er.context.json()).error; } catch (e) { msg = er.message; } }
-    if (msg) return fail(new Error(msg));
-    toast(okMsg); viewSettings();
+    if (msg) throw new Error(msg);
+    toast(okMsg);
   };
-  body.innerHTML = `<div class="card"><h3>Add a user</h3>
-    <p class="mute">You create the login here and tell the person their email and temporary password. There is no sign-up on the login page.</p>
-    <div class="row"><div><label>Name</label><input id="un1" autocomplete="off"></div>
-    <div><label>Email</label><input id="ue1" type="email" autocomplete="off"></div>
-    <div><label>Role</label><select id="ur1">${['projects', 'auditor', 'procurement'].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
-    <div><label>Temporary password (min 8 characters)</label><input id="up1" type="text" autocomplete="off"></div></div>
-    <button class="btn" id="uadd">Create user</button></div>
-    <div class="card"><h3>Users</h3><div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>
+  body.innerHTML = `<div class="card">${pageHead('Users', addBtn('uadd', '+ Add user'))}
+    <p class="mute" style="margin-top:0">You create the login here and tell the person their email and temporary password. There is no sign-up on the login page.</p>
+    <div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>
     ${data.map(u => `<tr class="${u.blocked ? 'off' : ''}"><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td>
       <td><select data-u="${u.id}" ${u.id === S.profile.id ? 'disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select></td>
       <td>${u.blocked ? '<span class="badge damaged">Blocked</span>' : u.role === 'pending' ? '<span class="badge repairable">Waiting</span>' : '<span class="badge working">Active</span>'}</td>
-      <td>${u.id === S.profile.id ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button> <button class="btn sec sm" data-pw="${u.id}">Set password</button>`}</td></tr>`).join('')}
+      <td class="num">${u.id === S.profile.id ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-pw="${u.id}">Set password</button> <button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button>`}</td></tr>`).join('')}
     </tbody></table></div></div>`;
-  $('#uadd').onclick = () => {
-    const p = { action: 'create', full_name: $('#un1').value.trim(), email: $('#ue1').value.trim(), role: $('#ur1').value, password: $('#up1').value };
-    if (!p.full_name || !p.email || p.password.length < 8) return fail(new Error('Enter name, email and a password of at least 8 characters'));
-    call(p, 'User created. Share the email and temporary password with them.');
-  };
+  $('#uadd').onclick = () => modal({
+    title: 'Add user', save: 'Create user', after: reload,
+    body: `<div class="row"><div><label>Name</label><input id="mun" autocomplete="off"></div><div><label>Email</label><input id="mue" type="email" autocomplete="off"></div>
+      <div><label>Role</label><select id="mur">${['projects', 'auditor', 'procurement'].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
+      <div><label>Temporary password (min 8 characters)</label><input id="mup" type="text" autocomplete="off"></div></div>`,
+    onSave: async () => {
+      const p = { action: 'create', full_name: mval('mun'), email: mval('mue'), role: $('#mur').value, password: $('#mup').value };
+      if (!p.full_name || !p.email || p.password.length < 8) throw new Error('Enter name, email and a password of at least 8 characters');
+      await call(p, 'User created. Share the email and temporary password with them.');
+    }
+  });
   body.querySelectorAll('select[data-u]').forEach(sel => sel.onchange = async () => {
     const { error: er } = await sb.from('profiles').update({ role: sel.value }).eq('id', sel.dataset.u);
-    if (er) fail(er); else { toast('Role updated'); viewSettings(); }
+    if (er) fail(er); else { toast('Role updated'); reload(); }
   });
   body.querySelectorAll('[data-blk]').forEach(b => b.onclick = async () => {
     const [id, on] = b.dataset.blk.split(':');
-    if (on === '1' && !confirm('Block this user? They will not be able to sign in or see any data. Their history stays.')) return;
+    if (on === '1' && !(await confirmBox('Block this user? They will not be able to sign in or see any data. Their history stays.', 'Block'))) return;
     const { error: er } = await sb.from('profiles').update({ blocked: on === '1' }).eq('id', id);
-    if (er) fail(er); else { toast(on === '1' ? 'User blocked' : 'User unblocked'); viewSettings(); }
+    if (er) fail(er); else { toast(on === '1' ? 'User blocked' : 'User unblocked'); reload(); }
   });
-  body.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => {
-    const pw = prompt('New temporary password (min 8 characters):');
-    if (pw === null) return;
-    if (pw.length < 8) return fail(new Error('Password must be at least 8 characters'));
-    call({ action: 'set_password', user_id: b.dataset.pw, password: pw }, 'Password changed. Share it with the person.');
-  });
+  body.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => modal({
+    title: 'Set password', save: 'Change password',
+    body: '<label>New temporary password (min 8 characters)</label><input id="mpw" type="text" autocomplete="off">',
+    onSave: async () => {
+      const pw = $('#mpw').value;
+      if (pw.length < 8) throw new Error('Password must be at least 8 characters');
+      await call({ action: 'set_password', user_id: b.dataset.pw, password: pw }, 'Password changed. Share it with the person.');
+    }
+  }));
 }
 
-/* ---------- Users (Procurement) ---------- */
 boot();
