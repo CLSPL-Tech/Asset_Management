@@ -173,3 +173,16 @@ What is new:
 - **Nothing is deleted any more.** Assets, rooms, floors and properties are deactivated and can be reactivated. Procurement ticks "Show deactivated" on the asset list to see and reactivate assets. A room cannot be deactivated while it has active assets, a floor while it has active rooms, a property while it has active rooms or assets.
 - **Colours and graphs**: Summary (condition and audited donuts, audited vs not audited by property, top items), Report, and To audit (per-room bars).
 - **Import**: optional `category` column; new categories and items are added to Settings automatically.
+
+## Upgrading to v11 (everything inside Settings, users created by Procurement)
+
+1. Supabase > SQL Editor > run the new `schema.sql` (adds the "blocked" flag; safe to re-run).
+2. Supabase > Edge Functions > create a function named `admin-users` and paste `functions/admin-users.ts` into it > Deploy. Leave "Verify JWT" on. (This is what lets Procurement create logins; the secret key stays inside Supabase.)
+3. Upload `app.js` and `index.html` to GitHub (not `config.js`). Hard refresh with Ctrl+F5.
+4. Optional: Supabase > Authentication > Sign In / Providers > turn off "Allow new users to sign up", so nobody can sign up from outside.
+
+What changed:
+- Main tabs are now Summary, Print QR, Scan, To audit, Report, Settings. Assets, Import and Users are chips inside Settings.
+- Summary rows open that property's or item's asset list. Auditors see the same list read-only with a Back button.
+- Settings > Users (Procurement): create a user with a temporary password, change role, block or unblock, set a new password.
+- The sign-up box is gone from the login page. Blocked users see "Access blocked".

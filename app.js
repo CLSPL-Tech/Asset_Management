@@ -15,9 +15,9 @@ const LABELS_PER = 90;  // labels per print batch (6 A4 sheets of 15)
 const CHUNK = 500;      // rows per request when creating many assets
 
 const TABS = {
-  procurement: [['summary', 'Summary'], ['assets', 'Assets & Properties'], ['print', 'Print QR'], ['import', 'Import'], ['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['settings', 'Settings'], ['users', 'Users']],
-  projects: [['summary', 'Summary'], ['assets', 'Assets & Properties'], ['print', 'Print QR'], ['import', 'Import'], ['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['settings', 'Settings']],
-  auditor: [['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['assets', 'Assets & Properties'], ['summary', 'Summary']]
+  procurement: [['summary', 'Summary'], ['print', 'Print QR'], ['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['settings', 'Settings']],
+  projects: [['summary', 'Summary'], ['print', 'Print QR'], ['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['settings', 'Settings']],
+  auditor: [['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['summary', 'Summary']]
 };
 const ROLE_LABEL = { pending: 'Waiting for approval', procurement: 'Procurement', projects: 'Projects team', auditor: 'Auditor' };
 const STATUSES = ['working', 'repairable', 'damaged'];
@@ -152,23 +152,10 @@ function showLogin() {
     <label>Email</label><input id="em" type="email" autocomplete="username">
     <label>Password</label><input id="pw" type="password" autocomplete="current-password">
     <button class="btn" id="si">Sign in</button>
-    <hr style="margin:18px 0;border:0;border-top:1px solid #ddd">
-    <h3>New user? Create an account</h3>
-    <label>Your name</label><input id="nm" autocomplete="name">
-    <label>Email</label><input id="nem" type="email" autocomplete="off">
-    <label>Choose a password (at least 6 characters)</label><input id="npw" type="password" autocomplete="new-password">
-    <button class="btn sec" id="su">Create account</button>
-    <p class="mute">After you create an account, Procurement must approve it and give you a role (Users tab). Until then you cannot see any data.</p></div>`;
+    <p class="mute">No account yet? Ask Procurement to create one for you (Settings > Users).</p></div>`;
   $('#si').onclick = async () => {
     const { error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
     if (error) return fail(error); await afterLogin();
-  };
-  $('#su').onclick = async () => {
-    const nem = $('#nem').value.trim(), npw = $('#npw').value;
-    if (!$('#nm').value.trim() || !nem || !npw) return fail(new Error('Enter your name, email and a password in the New user box'));
-    const { data, error } = await sb.auth.signUp({ email: nem, password: npw, options: { data: { full_name: $('#nm').value.trim() } } });
-    if (error) return fail(error);
-    if (data.session) await afterLogin(); else toast('Account created. Check your email to confirm, then sign in.');
   };
 }
 
@@ -178,12 +165,18 @@ async function afterLogin() {
     const { data: pf, error } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
     if (error) throw error;
     if (!pf) { view.innerHTML = '<div class="card">Your profile was not created. Run schema.sql again, then sign up again.</div>'; return; }
+    if (pf.blocked) {
+      await sb.auth.signOut(); S.profile = null;
+      $('#nav').innerHTML = ''; $('#logout').style.display = 'none';
+      view.innerHTML = '<div class="card" style="max-width:480px;margin:30px auto"><h2>Access blocked</h2><p>Your account has been blocked. Please contact Procurement.</p></div>';
+      return;
+    }
     S.profile = pf;
     $('#who').textContent = (pf.full_name || pf.email) + ' - ' + ROLE_LABEL[pf.role];
     $('#logout').style.display = '';
     if (pf.role === 'pending') {
       $('#nav').innerHTML = '';
-      view.innerHTML = '<div class="card" style="max-width:480px;margin:30px auto"><h2>Waiting for approval</h2><p>Your account is created, but you have no access yet. Ask Procurement to give you a role in the Users tab, then sign in again.</p></div>';
+      view.innerHTML = '<div class="card" style="max-width:480px;margin:30px auto"><h2>Waiting for approval</h2><p>Your account is created, but you have no access yet. Ask Procurement to give you a role (Settings > Users), then sign in again.</p></div>';
       return;
     }
     await loadMaster();
@@ -203,7 +196,8 @@ async function route() {
   view.onclick = null; view.onchange = null;
   const parts = (location.hash || '').split('/');
   const v = parts[1] || TABS[S.profile.role][0][0], arg = parts[2];
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  const navKey = ['assets', 'asset', 'form', 'import', 'users', 'properties'].includes(v) && canEdit() ? 'settings' : v;
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === navKey));
   try {
     if (v === 'summary') await viewSummary();
     else if (v === 'assets') await viewAssets();
@@ -216,8 +210,13 @@ async function route() {
     else if (v === 'report') await viewReport();
     else if (v === 'settings' && can('procurement', 'projects')) await viewSettings();
     else if (v === 'properties') go('#/assets');   // merged into the Assets tab
-    else if (v === 'users' && can('procurement')) await viewUsers();
+    else if (v === 'users') { SET.tab = 'users'; go('#/settings'); return; }
     else view.innerHTML = '<p>Page not available for your role.</p>';
+    if (['assets', 'asset', 'form', 'import'].includes(v)) {
+      if (canEdit()) view.insertAdjacentHTML('afterbegin', sbar(v === 'import' ? 'import' : 'assets'));
+      else { view.insertAdjacentHTML('afterbegin', '<p><button class="btn sec" id="backbtn">&larr; Back</button></p>'); $('#backbtn').onclick = () => history.back(); }
+    }
+    wireSbar();
   } catch (e) { fail(e); }
 }
 
@@ -228,7 +227,7 @@ async function viewSummary() {
   if (error) throw error;
   const types = s.by_item.map(x => x.item_type);
   const cell = new Map(s.matrix.map(m => [m.property_id + '|' + m.item_type, m.n]));
-  const row = (name, x, aud) => `<tr><td>${esc(name)}</td><td class="num">${x.total}</td><td class="num">${x.working}</td><td class="num">${x.repairable}</td><td class="num">${x.damaged}</td>${aud ? `<td class="num">${x.audited}</td><td class="num">${x.total - x.audited}</td>` : ''}<td class="num">${money(x.cost)}</td></tr>`;
+  const row = (name, x, aud, attr) => `<tr${attr ? ' class="clk" ' + attr : ''}><td>${esc(name)}</td><td class="num">${x.total}</td><td class="num">${x.working}</td><td class="num">${x.repairable}</td><td class="num">${x.damaged}</td>${aud ? `<td class="num">${x.audited}</td><td class="num">${x.total - x.audited}</td>` : ''}<td class="num">${money(x.cost)}</td></tr>`;
   const head = (first, aud) => `<tr><th>${first}</th><th class="num">Total</th><th class="num">Working</th><th class="num">Repairable</th><th class="num">Damaged</th>${aud ? '<th class="num">Audited</th><th class="num">Not audited</th>' : ''}<th class="num">Cost</th></tr>`;
   const matrix = s.by_property.map(p => `<tr><td>${esc(p.name)}</td>${types.map(t => `<td class="num">${cell.get(p.id + '|' + t) || ''}</td>`).join('')}<td class="num"><b>${p.total}</b></td></tr>`).join('');
   const matrixU = s.unassigned.total ? `<tr><td><i>Unassigned</i></td>${types.map(t => `<td class="num">${cell.get('null|' + t) || ''}</td>`).join('')}<td class="num"><b>${s.unassigned.total}</b></td></tr>` : '';
@@ -251,9 +250,15 @@ async function viewSummary() {
     <div class="card"><h3>Assets by property (audited vs not)</h3>${hbars(s.by_property.map(p => ({ label: p.name, segs: [[p.audited, C_OK, 'Audited'], [p.total - p.audited, C_BAD, 'Not audited']] })))}
       <div class="lg2"><span><i style="background:${C_OK}"></i>Audited</span><span><i style="background:${C_BAD}"></i>Not audited</span></div></div>
     <div class="card"><h3>Top items</h3>${hbars(s.by_item.slice().sort((a, b) => b.total - a.total).slice(0, 10).map((i, k) => ({ label: i.item_type, segs: [[i.total, PALETTE[k % PALETTE.length], i.item_type]] })))}</div>
-    <div class="card"><h2>Property-wise</h2><div class="tw"><table>${head('Property', true)}${s.by_property.map(p => row(p.name, p, true)).join('') || '<tr><td>No properties yet</td></tr>'}${s.unassigned.total ? `<tr><td><i>Unassigned</i></td><td class="num">${s.unassigned.total}</td><td></td><td></td><td></td><td></td><td></td><td class="num">${money(s.unassigned.cost)}</td></tr>` : ''}</table></div></div>
-    <div class="card"><h2>Item-wise</h2><div class="tw"><table>${head('Item')}${s.by_item.map(i => row(i.item_type, i)).join('') || '<tr><td>No assets yet</td></tr>'}</table></div></div>
+    <p class="mute" style="margin:0 4px 8px">Tap a property or item row below to see its assets.</p>
+    <div class="card"><h2>Property-wise</h2><div class="tw"><table>${head('Property', true)}${s.by_property.map(p => row(p.name, p, true, 'data-p="' + p.id + '"')).join('') || '<tr><td>No properties yet</td></tr>'}${s.unassigned.total ? `<tr class="clk" data-p="__none"><td><i>Unassigned</i></td><td class="num">${s.unassigned.total}</td><td></td><td></td><td></td><td></td><td></td><td class="num">${money(s.unassigned.cost)}</td></tr>` : ''}</table></div></div>
+    <div class="card"><h2>Item-wise</h2><div class="tw"><table>${head('Item')}${s.by_item.map(i => row(i.item_type, i, false, 'data-i="' + esc(i.item_type) + '"')).join('') || '<tr><td>No assets yet</td></tr>'}</table></div></div>
     <div class="card"><h2>Property x Item (count)</h2><div class="tw"><table><tr><th>Property</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr>${matrix}${matrixU}</table></div></div>`;
+  view.onclick = e => {
+    const tr = e.target.closest('tr[data-p],tr[data-i]'); if (!tr) return;
+    resetList(tr.dataset.p ? { fp: tr.dataset.p } : { ft: tr.dataset.i });
+    go('#/assets');
+  };
 }
 
 /* ---------- Asset list (paged, filtered in the database) + bulk assign ---------- */
@@ -294,7 +299,7 @@ async function viewAssets() {
   const bulkOn = () => L.fp === '__none' && canEdit();
   const canDel = can('procurement');
   view.innerHTML = `<div class="card">
-    <h2>Assets &amp; Properties ${canEdit() ? '<button class="btn" id="add" style="float:right;margin:0">+ Add asset</button>' : ''}</h2>
+    <h2>Assets ${canEdit() ? '<button class="btn" id="add" style="float:right;margin:0">+ Add asset</button>' : ''}</h2>
     <label>Property</label><div id="pchips" class="chips"><span class="mute">Loading...</span></div>
     <div id="rchips" class="chips"></div>
     <div class="row">
@@ -1363,17 +1368,27 @@ function wirePropForm(p, after) {
 }
 
 /* ---------- Settings ---------- */
+const SB_TABS = [['company', 'Company'], ['props', 'Properties'], ['floors', 'Floors'], ['rooms', 'Rooms'], ['rtypes', 'Room types'], ['cats', 'Asset categories'], ['assets', 'Assets'], ['import', 'Import'], ['users', 'Users']];
+const sbar = active => canEdit() ? `<div class="card"><h2>Settings</h2><div class="chips">${SB_TABS.filter(t => t[0] !== 'users' || can('procurement')).map(t => `<button class="chip ${active === t[0] ? 'on' : ''}" data-sb="${t[0]}">${t[1]}</button>`).join('')}</div></div>` : '';
+function wireSbar() {
+  document.querySelectorAll('[data-sb]').forEach(b => b.onclick = () => {
+    const k = b.dataset.sb;
+    if (k === 'assets' || k === 'import') return go('#/' + k);
+    SET.tab = k;
+    if (location.hash === '#/settings') route(); else go('#/settings');
+  });
+}
+function resetList(o) { Object.assign(L, { page: 0, q: '', fp: '', ft: '', fs: '', fa: '', fd: '', fr: '', frn: '', fi: false }, o || {}); }
 const SET = { tab: 'company', prop: '', floor: '' };
 const natSort = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
 async function viewSettings() {
   const full = can('procurement');
-  const tabs = [['company', 'Company'], ['props', 'Properties'], ['floors', 'Floors'], ['rooms', 'Rooms'], ['rtypes', 'Room types'], ['cats', 'Asset categories']];
   const reload = async () => { await loadMaster(); S.types = null; viewSettings(); };
   const act = (active, id, table, label) => `<button class="btn sec sm" data-tog="${table}:${id}:${active ? 0 : 1}">${active ? 'Deactivate' : 'Reactivate'}</button>`;
   const propOpts = (sel, all) => (all ? S.allProps : S.props).map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}${p.active ? '' : ' (deactivated)'}</option>`).join('');
-  view.innerHTML = `<div class="card"><h2>Settings</h2><div class="chips">${tabs.map(t => `<button class="chip ${SET.tab === t[0] ? 'on' : ''}" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
-    <p class="mute">Nothing is ever deleted here. Deactivate hides it everywhere; Reactivate brings it back. ${full ? '' : 'Company and property details can only be changed by Procurement.'}</p></div><div id="sbody"></div>`;
-  document.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { SET.tab = b.dataset.t; viewSettings(); });
+  if (SET.tab === 'users' && !full) SET.tab = 'company';
+  view.innerHTML = sbar(SET.tab) + `<p class="mute" style="margin:0 4px 8px">Nothing is ever deleted here. Deactivate hides it everywhere; Reactivate brings it back. ${full ? '' : 'Company and property details can only be changed by Procurement.'}</p><div id="sbody"></div>`;
+  wireSbar();
   const body = $('#sbody');
   const wireToggles = () => body.querySelectorAll('[data-tog]').forEach(b => b.onclick = async () => {
     const [table, id, on] = b.dataset.tog.split(':');
@@ -1459,6 +1474,8 @@ async function viewSettings() {
       const { error } = await sb.from('room_types').insert({ name: n, sort: S.allRtypes.length + 1 });
       if (error) return fail(error); toast('Added'); reload();
     };
+  } else if (SET.tab === 'users') {
+    await settingsUsers(body);
   } else {
     body.innerHTML = `<div class="card"><h3>Asset categories and items</h3><p class="mute">Each item belongs to one category (for example Furniture: Chair, Table). Deactivated items stay on old assets but cannot be picked for new ones.</p>
       ${S.allCats.map(c => `<div style="margin:10px 0"><b>${esc(c.name)}</b> ${c.active ? '' : '<span class="badge damaged">Deactivated</span>'} ${act(c.active, c.id, 'asset_categories')}<div style="margin-top:4px">${S.allItems.filter(i => i.category_id === c.id).sort(natSort).map(i => `<span class="badge ${i.active ? 'working' : 'damaged'}" style="margin:2px">${esc(i.name)} <a href="#" data-tog="asset_items:${i.id}:${i.active ? 0 : 1}" style="color:inherit" title="${i.active ? 'Deactivate' : 'Reactivate'}">${i.active ? 'x' : 'undo'}</a></span>`).join('') || '<span class="mute">No items</span>'}</div></div>`).join('') || '<p class="mute">No categories yet.</p>'}</div>
@@ -1481,20 +1498,51 @@ async function viewSettings() {
   wireToggles();
 }
 
-/* ---------- Users (Procurement) ---------- */
-async function viewUsers() {
+async function settingsUsers(body) {
   const { data: raw, error } = await sb.from('profiles').select('*').order('created_at'); if (error) throw error;
-  const data = raw.filter(u => u.role === 'pending').concat(raw.filter(u => u.role !== 'pending'));
-  view.innerHTML = `<div class="card"><h2>Users and roles</h2>
-    <p class="mute">New sign-ups are "Waiting for approval" and see nothing until you give them a role here.</p>
-    <div class="tw"><table><tr><th>Name</th><th>Email</th><th>Role</th></tr>
-    ${data.map(u => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td><td><select data-u="${u.id}" ${u.id === S.profile.id ? 'disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select></td></tr>`).join('')}
-    </table></div></div>`;
-  view.onchange = async e => {
-    const s = e.target.closest('select[data-u]'); if (!s) return;
-    const { error: er } = await sb.from('profiles').update({ role: s.value }).eq('id', s.dataset.u);
-    if (er) fail(er); else toast('Role updated');
+  const data = raw.filter(u => u.role === 'pending' && !u.blocked).concat(raw.filter(u => u.role !== 'pending' || u.blocked));
+  const call = async (payload, okMsg) => {
+    const { data: res, error: er } = await sb.functions.invoke('admin-users', { body: payload });
+    let msg = res && res.error;
+    if (er && !msg) { try { msg = (await er.context.json()).error; } catch (e) { msg = er.message; } }
+    if (msg) return fail(new Error(msg));
+    toast(okMsg); viewSettings();
   };
+  body.innerHTML = `<div class="card"><h3>Add a user</h3>
+    <p class="mute">You create the login here and tell the person their email and temporary password. There is no sign-up on the login page.</p>
+    <div class="row"><div><label>Name</label><input id="un1" autocomplete="off"></div>
+    <div><label>Email</label><input id="ue1" type="email" autocomplete="off"></div>
+    <div><label>Role</label><select id="ur1">${['projects', 'auditor', 'procurement'].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
+    <div><label>Temporary password (min 8 characters)</label><input id="up1" type="text" autocomplete="off"></div></div>
+    <button class="btn" id="uadd">Create user</button></div>
+    <div class="card"><h3>Users</h3><div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>
+    ${data.map(u => `<tr class="${u.blocked ? 'off' : ''}"><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td>
+      <td><select data-u="${u.id}" ${u.id === S.profile.id ? 'disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select></td>
+      <td>${u.blocked ? '<span class="badge damaged">Blocked</span>' : u.role === 'pending' ? '<span class="badge repairable">Waiting</span>' : '<span class="badge working">Active</span>'}</td>
+      <td>${u.id === S.profile.id ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button> <button class="btn sec sm" data-pw="${u.id}">Set password</button>`}</td></tr>`).join('')}
+    </tbody></table></div></div>`;
+  $('#uadd').onclick = () => {
+    const p = { action: 'create', full_name: $('#un1').value.trim(), email: $('#ue1').value.trim(), role: $('#ur1').value, password: $('#up1').value };
+    if (!p.full_name || !p.email || p.password.length < 8) return fail(new Error('Enter name, email and a password of at least 8 characters'));
+    call(p, 'User created. Share the email and temporary password with them.');
+  };
+  body.querySelectorAll('select[data-u]').forEach(sel => sel.onchange = async () => {
+    const { error: er } = await sb.from('profiles').update({ role: sel.value }).eq('id', sel.dataset.u);
+    if (er) fail(er); else { toast('Role updated'); viewSettings(); }
+  });
+  body.querySelectorAll('[data-blk]').forEach(b => b.onclick = async () => {
+    const [id, on] = b.dataset.blk.split(':');
+    if (on === '1' && !confirm('Block this user? They will not be able to sign in or see any data. Their history stays.')) return;
+    const { error: er } = await sb.from('profiles').update({ blocked: on === '1' }).eq('id', id);
+    if (er) fail(er); else { toast(on === '1' ? 'User blocked' : 'User unblocked'); viewSettings(); }
+  });
+  body.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => {
+    const pw = prompt('New temporary password (min 8 characters):');
+    if (pw === null) return;
+    if (pw.length < 8) return fail(new Error('Password must be at least 8 characters'));
+    call({ action: 'set_password', user_id: b.dataset.pw, password: pw }, 'Password changed. Share it with the person.');
+  });
 }
 
+/* ---------- Users (Procurement) ---------- */
 boot();
