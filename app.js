@@ -152,7 +152,7 @@ function showLogin() {
     <label>Email</label><input id="em" type="email" autocomplete="username">
     <label>Password</label><input id="pw" type="password" autocomplete="current-password">
     <button class="btn" id="si">Sign in</button>
-    <p class="mute">No account yet? Ask Procurement to create one for you (Settings > Users).</p></div>`;
+    <p class="mute">No account yet? Ask Procurement to create one for you.</p></div>`;
   $('#si').onclick = async () => {
     const { error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
     if (error) return fail(error); await afterLogin();
