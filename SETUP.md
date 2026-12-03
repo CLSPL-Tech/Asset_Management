@@ -186,3 +186,18 @@ What changed:
 - Summary rows open that property's or item's asset list. Auditors see the same list read-only with a Back button.
 - Settings > Users (Procurement): create a user with a temporary password, change role, block or unblock, set a new password.
 - The sign-up box is gone from the login page. Blocked users see "Access blocked".
+
+## Upgrading to v12 (consistent Settings, Structure view)
+No database change. Replace `index.html` and `app.js` on GitHub (keep your `config.js`). Press Ctrl+F5 on the app afterwards.
+- **Structure** replaces the Properties, Floors and Rooms chips. Switch between **Visual** (tree on the left, details on the right) and **List** (tables) at the top right. Both edit the same data, and the choice is remembered on that device.
+- Every Settings screen now has its title on the left and its main button ("+ Add ...", or "Edit" for Company) at the top right. Adding and editing always open the same pop-up panel, with Cancel and Save at the bottom right. Deactivate and Block ask for confirmation in the same panel style.
+- Visual view: click a property, then a floor, then a room; type a floor name in the tree and press Enter to add it; "+ Add rooms" creates many at once with a room type; drag a room onto another floor of the same property to move it.
+- Property, Floor, Room type, Room is now the order everywhere rooms are picked: asset form, assign and transfer on the asset page, bulk assign, and Print QR.
+- The Summary tab ends with a read-only copy of the structure (also for auditors).
+- The audit report no longer stops at the first 1000 room rows (it now reads every page).
+- **v12.1, everything also from the Visual view (no database change):**
+  - Room panel: **+ Add asset** (new assets go straight into that room), **Assign existing** (purchased but unassigned assets), **Print QR** for the room, and tick boxes on the asset list for **Move**, **Change status**, **Print QR** and **Deactivate** (Deactivate is Procurement only).
+  - Floor panel: **Spread assets** (same number of an item to each ticked room, optional room-type filter), **Print QR** for the floor, and a **Print QR** link on each room-type heading.
+  - Property panel: **Print QR** for the property and **To audit** (opens that property's pending list).
+  - Print QR opens with the Property, Floor, Room type and Room already chosen.
+- **To go back to v11:** put the old `index.html` and `app.js` (in `asset-app-v11-rollback.zip`) back on GitHub. Nothing in the database needs undoing.

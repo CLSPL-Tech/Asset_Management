@@ -254,7 +254,8 @@ function wirePlace(o) {
     fillF(r ? (r.floor_id && floorById(r.floor_id) ? r.floor_id : '__nf') : ''); fillT(r ? (r.room_type_id || '__un') : ''); fillR(r ? r.id : '');
   };
   init();
-  return { all, init };
+  const set = v => { g(o.p).value = v.p || ''; fillF(v.f || ''); fillT(v.t || ''); fillR(v.r || ''); };
+  return { all, init, set };
 }
 
 /* ---------- Summary (calculated in the database) ---------- */
@@ -983,7 +984,8 @@ async function viewPrint(preId) {
     $('#pg').textContent = `Labels ${from + 1}-${from + got} of ${total}` + (skipped ? ` (${skipped} unassigned skipped - assign them first)` : '');
     $('#lprev').disabled = st.page === 0; $('#lnext').disabled = from + got >= total;
   };
-  wirePlace({ p: 'pp', f: 'pf', t: 'pt', r: 'pr', empty: 'Choose a property first', head: () => '<option value="">All rooms</option><option value="STORE">Store</option>', onChange: () => { leaveIds(); fillAssets(); } });
+  const place = wirePlace({ p: 'pp', f: 'pf', t: 'pt', r: 'pr', empty: 'Choose a property first', head: () => '<option value="">All rooms</option><option value="STORE">Store</option>', onChange: () => { leaveIds(); fillAssets(); } });
+  if (pre && pre.place) place.set(pre.place);
   $('#pc').onchange = () => { leaveIds(); fillItems(); fillAssets(); };
   $('#pi').onchange = () => { leaveIds(); fillAssets(); };
   $('#tf').onchange = $('#tt').onchange = () => { leaveIds(); fillAssets(); };
@@ -1482,6 +1484,127 @@ function mRoomEdit(r, after) {
     } });
 }
 
+/* ---------- asset actions that can be done from the Structure view ---------- */
+const placeLine = r => { const p = propById(r.property_id), f = r.floor_id ? floorById(r.floor_id) : null; return `${p ? p.name : ''} / ${f ? f.name : 'No floor'} / ${r.name}`; };
+const statusSel = id => `<select id="${id}">${STATUSES.map(x => `<option value="${x}">${cap(x)}</option>`).join('')}</select>`;
+const itemNames = () => [...new Set(S.allItems.filter(i => i.active).map(i => i.name))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+const itemOptsFor = cat => '<option value="">Choose item...</option>' + S.items.filter(i => i.category_id === cat).sort(natSort).map(i => `<option>${esc(i.name)}</option>`).join('');
+const inBatches = async (list, n, fn) => {      // run fn for each id, n at a time; collect the errors
+  const bad = [];
+  for (let i = 0; i < list.length; i += n) await Promise.all(list.slice(i, i + n).map(id => fn(id).then(({ error }) => { if (error) bad.push(error.message || String(error)); })));
+  if (bad.length) throw new Error(`${bad.length} of ${list.length} failed: ${bad[0]}`);
+};
+function mAddAsset(r, after) {
+  modal({ title: 'Add asset to room ' + r.name, wide: true, save: 'Add asset', after,
+    body: `<p class="mute" style="margin-top:0">${esc(placeLine(r))}</p><div class="row">
+      <div><label>Category *</label><select id="maC"><option value="">Choose category...</option>${S.cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+      <div><label>Item *</label><select id="maI"><option value="">Choose a category first</option></select></div>
+      <div><label>Name</label><input id="maN"></div><div><label>Size</label><input id="maS"></div>
+      <div><label>Status *</label>${statusSel('maT')}</div><div><label>Number of copies *</label><input id="maQ" type="number" min="1" max="10000" value="1"></div>
+      <div><label>Cost per item</label><input id="maP" type="number" min="0" step="any"></div><div><label>Vendor</label><input id="maV"></div>
+      <div><label>Purchase date</label><input id="maD" type="date"></div><div><label>Warranty until</label><input id="maW" type="date"></div></div>
+      <p class="mute">Photo and notes can be added later on the asset's own page.</p>`,
+    init: () => { $('#maC').onchange = () => { $('#maI').innerHTML = itemOptsFor($('#maC').value); }; },
+    onSave: async () => {
+      const cg = S.cats.find(c => c.id === $('#maC').value), it = $('#maI').value, n = Math.floor(Number($('#maQ').value));
+      if (!cg || !it) throw new Error('Choose a category and an item');
+      if (!(n >= 1 && n <= 10000)) throw new Error('Number of copies must be between 1 and 10,000');
+      const row = { item_type: it, category: cg.name, name: mval('maN') || null, size: mval('maS') || null, description: null, property_id: r.property_id, room_id: r.id, in_store: false, status: $('#maT').value,
+        purchase_date: $('#maD').value || null, purchase_cost: mval('maP') === '' ? null : Number(mval('maP')), vendor: mval('maV') || null, warranty_until: $('#maW').value || null, notes: null, photo_url: null, updated_at: new Date().toISOString() };
+      let made = 0;
+      try {
+        for (let i = 0; i < n; i += CHUNK) { const k = Math.min(CHUNK, n - i); const { error } = await sb.from('assets').insert(Array.from({ length: k }, () => row)); if (error) throw error; made += k; }
+      } catch (e) { throw new Error(made ? `Stopped after ${made} of ${n} were created: ${e.message || e}. Check the room before trying again.` : (e.message || e)); }
+      S.types = null; toast(n + ' asset(s) added to ' + r.name);
+    } });
+}
+const unassignedCount = async item => {
+  let q = sb.from('assets').select('id', { count: 'exact', head: true }).eq('active', true).is('property_id', null);
+  if (item) q = q.eq('item_type', item);
+  const { count, error } = await q; if (error) throw error; return count || 0;
+};
+function mAssignExisting(r, after) {
+  modal({ title: 'Assign existing assets to room ' + r.name, save: 'Assign', after,
+    body: `<p class="mute" style="margin-top:0">${esc(placeLine(r))}. Only assets that are already purchased but not yet assigned are used.</p><div class="row">
+      <div><label>Item *</label><select id="meI"><option value="">Choose item...</option>${itemNames().map(n => `<option>${esc(n)}</option>`).join('')}</select></div>
+      <div><label>Quantity *</label><input id="meQ" type="number" min="1" value="1"></div><div><label>Status *</label>${statusSel('meT')}</div></div><p class="mute" id="meC"></p>`,
+    init: () => { $('#meI').onchange = async () => { const i = $('#meI').value; $('#meC').textContent = i ? 'Checking...' : ''; if (!i) return; try { const n = await unassignedCount(i); if ($('#meC') && $('#meI').value === i) $('#meC').textContent = n + ' unassigned ' + i + ' available.'; } catch (e) { /* the count is only a hint */ } }; },
+    onSave: async () => {
+      const item = $('#meI').value, qty = Math.floor(Number($('#meQ').value));
+      if (!item || !(qty >= 1)) throw new Error('Choose an item and a quantity of 1 or more');
+      const have = await unassignedCount(item);
+      if (have < qty) throw new Error(`Only ${have} unassigned ${item} available, but ${qty} were asked for.`);
+      let left = qty, done = 0;
+      try {
+        while (left > 0) {
+          const n = Math.min(left, BULK_CHUNK);
+          const { data, error } = await sb.rpc('assign_bulk', { p_ids: null, p_item_type: item, p_search: null, p_qty: n, p_property: r.property_id, p_room: r.id, p_to_store: false, p_status: $('#meT').value, p_note: null });
+          if (error) throw error;
+          const got = (data || []).length; done += got; left -= got; if (got < n) break;
+        }
+      } catch (e) { throw new Error(done ? `Stopped after ${done} were assigned: ${e.message || e}` : (e.message || e)); }
+      S.types = null; toast(done + ' ' + item + ' assigned to ' + r.name);
+    } });
+}
+function mSpread(pid, fid, after) {
+  const known = new Set(S.floors.filter(f => f.property_id === pid).map(f => f.id));
+  const rooms = S.rooms.filter(r => r.property_id === pid && (fid === 'nf' ? (!r.floor_id || !known.has(r.floor_id)) : r.floor_id === fid)).sort(natSort);
+  const f = fid === 'nf' ? null : floorById(fid);
+  const tids = [...new Set(rooms.map(r => r.room_type_id || ''))];
+  modal({ title: 'Spread assets across rooms', save: 'Assign', wide: true, after,
+    body: `<p class="mute" style="margin-top:0">${esc((propById(pid) || {}).name || '')} / ${esc(f ? f.name : 'No floor')}. Gives the same number of an item to each ticked room, taken from assets that are purchased but not yet assigned.</p>
+      <div class="row"><div><label>Item *</label><select id="msI"><option value="">Choose item...</option>${itemNames().map(n => `<option>${esc(n)}</option>`).join('')}</select></div>
+      <div><label>Items per room *</label><input id="msQ" type="number" min="1" value="1"></div><div><label>Status *</label>${statusSel('msT')}</div>
+      <div><label>Only room type</label><select id="msY"><option value="">All room types</option>${tids.map(t => `<option value="${t || '__un'}">${esc(tName(t))}</option>`).join('')}</select></div></div>
+      <p class="mute" id="msC"></p>
+      <div id="msR" class="tiles">${rooms.map(r => `<label class="tile" data-t="${r.room_type_id || '__un'}" style="border-left-color:${typeColor(r.room_type_id)}"><input type="checkbox" class="msr" value="${r.id}" checked style="width:auto;margin:0 6px 0 0">${esc(r.name)}</label>`).join('') || '<span class="mute">No rooms on this floor.</span>'}</div>`,
+    init: () => {
+      const pick = () => [...document.querySelectorAll('#msR .msr')].filter(c => c.closest('.tile').style.display !== 'none' && c.checked).map(c => c.value);
+      const hint = async () => { const i = $('#msI').value; if (!i) { $('#msC').textContent = ''; return; } try { const n = await unassignedCount(i); if ($('#msC')) $('#msC').textContent = `${n} unassigned ${i} available. Needed: ${(Math.floor(Number($('#msQ').value)) || 0) * pick().length}.`; } catch (e) { /* hint only */ } };
+      $('#msI').onchange = hint; $('#msQ').oninput = hint; $('#msR').onchange = hint;
+      $('#msY').onchange = () => { const t = $('#msY').value; document.querySelectorAll('#msR .tile').forEach(l => { const show = !t || l.dataset.t === t; l.style.display = show ? '' : 'none'; l.querySelector('input').checked = show; }); hint(); };
+    },
+    onSave: async () => {
+      const item = $('#msI').value, per = Math.floor(Number($('#msQ').value));
+      const ids = [...document.querySelectorAll('#msR .msr')].filter(c => c.closest('.tile').style.display !== 'none' && c.checked).map(c => c.value);
+      if (!item) throw new Error('Choose an item');
+      if (!(per >= 1)) throw new Error('Items per room must be 1 or more');
+      if (!ids.length) throw new Error('Tick at least one room');
+      const have = await unassignedCount(item), need = per * ids.length;
+      if (have < need) throw new Error(`Only ${have} unassigned ${item} are available, but ${need} are needed (${per} x ${ids.length} rooms).`);
+      const { data, error } = await sb.rpc('assign_spread', { p_item_type: item, p_search: null, p_per_room: per, p_property: pid, p_rooms: ids, p_include_store: false, p_status: $('#msT').value, p_note: null });
+      if (error) throw error;
+      S.types = null; toast((data || []).length + ' ' + item + ' assigned across ' + ids.length + ' room(s)');
+    } });
+}
+function mMove(ids, fromRoom, after) {
+  modal({ title: `Move ${ids.length} asset(s)`, save: 'Move', wide: true, after,
+    body: `<div class="row"><div><label>Property *</label><select id="mvp">${S.props.slice().sort(natSort).map(p => `<option value="${p.id}" ${p.id === fromRoom.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label>Floor</label><select id="mvf"></select></div><div><label>Room type</label><select id="mvt"></select></div><div><label>Room / store *</label><select id="mvr"></select></div></div>
+      <label>Note (optional)</label><input id="mvn">`,
+    init: () => { wirePlace({ p: 'mvp', f: 'mvf', t: 'mvt', r: 'mvr', head: pid => { const p = propById(pid); return `<option value="">Choose room...</option><option value="STORE">Store${p && p.store_location ? ' - ' + esc(p.store_location) : ''}</option>`; } }); },
+    onSave: async () => {
+      const dest = $('#mvr').value, pid = $('#mvp').value; if (!dest) throw new Error('Choose a room or the store');
+      await inBatches(ids, 10, id => sb.rpc('transfer_asset', { p_asset: id, p_property: pid, p_room: dest === 'STORE' ? null : dest, p_to_store: dest === 'STORE', p_note: mval('mvn') || 'Moved from Structure view', p_lat: null, p_lng: null }));
+      toast(ids.length + ' asset(s) moved');
+    } });
+}
+function mStatus(ids, after) {
+  modal({ title: `Change status of ${ids.length} asset(s)`, save: 'Change status', after,
+    body: `<label>New status *</label>${statusSel('mst')}<label>Note (optional)</label><input id="msn">`,
+    onSave: async () => { await inBatches(ids, 10, id => sb.rpc('change_asset_status', { p_asset: id, p_status: $('#mst').value, p_note: mval('msn') || null, p_lat: null, p_lng: null })); toast('Status changed'); } });
+}
+async function deactivateAssets(ids, after) {
+  if (!(await confirmBox(`Deactivate ${ids.length} asset(s)? They are hidden everywhere until you reactivate them in the Assets list.`, 'Deactivate'))) return;
+  for (let i = 0; i < ids.length; i += BULK_CHUNK) {
+    const part = ids.slice(i, i + BULK_CHUNK);
+    const { error } = await sb.rpc('set_assets_active', { p_ids: part, p_property: null, p_unassigned: false, p_item_type: null, p_status: null, p_search: null, p_tag: null, p_audit: null, p_before: null, p_limit: part.length, p_active: false });
+    if (error) throw error;
+  }
+  S.types = null; toast(ids.length + ' asset(s) deactivated');
+  if (after) await after();
+}
+
 /* ---------- counts and colours for the structure views ---------- */
 async function auditRows(before) {      // every page of audit_report (the server returns at most 1000 rows per request)
   let out = [];
@@ -1505,7 +1628,7 @@ const tName = id => id ? ((rtypeById(id) || {}).name || 'Unspecified') : 'Unspec
 const typeColor = id => { if (!id) return '#94a3b8'; const i = S.allRtypes.findIndex(t => t.id === id); return PALETTE[(i < 0 ? 0 : i) % PALETTE.length]; };
 const auditCol = c => (!c || !c.total) ? '#cbd5e1' : c.audited >= c.total ? C_OK : c.audited === 0 ? C_BAD : C_WARN;
 const sumC = list => list.reduce((n, c) => ({ total: n.total + (c ? c.total : 0), audited: n.audited + (c ? c.audited : 0) }), { total: 0, audited: 0 });
-const mkTS = () => ({ sel: null, open: {}, q: '', inactive: false, color: 'audit', counts: null });
+const mkTS = () => ({ sel: null, open: {}, q: '', inactive: false, color: 'audit', counts: null, pick: new Set() });
 const TS = { settings: mkTS(), summary: mkTS() };
 
 /* ---------- Structure: Visual (tree on the left, details on the right) ---------- */
@@ -1584,7 +1707,7 @@ async function renderStructure(root, o) {
       const fc = f => sumC(rs.filter(r => r.floor_id === f.id).map(roomC));
       const sc = C.store[a] || { total: 0, audited: 0 };
       return `<div class="card">${crumb([[p.name]])}${pageHead(esc(p.name) + (p.active ? '' : ' <span class="badge damaged">Deactivated</span>'),
-        ro ? '' : `${full ? `<button class="btn sec sm" data-act="editprop:${a}">Edit property</button>` : ''}${full ? `<button class="btn sec sm" data-act="${p.active ? 'off' : 'on'}:properties:${a}">${p.active ? 'Deactivate' : 'Reactivate'}</button>` : ''}${p.active ? `<button class="btn" data-act="addfloors:${a}">+ Add floors</button>` : ''}`)}
+        ro ? '' : `${full ? `<button class="btn sec sm" data-act="editprop:${a}">Edit property</button>` : ''}${full ? `<button class="btn sec sm" data-act="${p.active ? 'off' : 'on'}:properties:${a}">${p.active ? 'Deactivate' : 'Reactivate'}</button>` : ''}${canEdit() ? `<button class="btn sec sm" data-act="printprop:${a}">Print QR</button>` : ''}<button class="btn sec sm" data-act="auditprop:${a}">To audit</button>${p.active ? `<button class="btn" data-act="addfloors:${a}">+ Add floors</button>` : ''}`)}
         ${kv([['Assets', pc.total], ['Audited', pctTxt(pc)], ['Floors', fl.length], ['Rooms', rs.length], ['Store location', esc(p.store_location || '-')], ['Map pin / radius', (p.latitude != null ? 'Pin saved' : 'No pin') + ' &middot; ' + (p.audit_radius_m || 500) + ' m']])}
         <h3>Floors</h3><div class="tiles">${fl.map(f => tile(`f:${a}:${f.id}`, f.name, `${rs.filter(r => r.floor_id === f.id).length} rooms &middot; ${fc(f).total} assets`, fc(f), { big: 1, bar: 1, off: !f.active })).join('')}
         ${loose.length ? tile(`f:${a}:nf`, 'No floor', `${loose.length} rooms &middot; ${sumC(loose.map(roomC)).total} assets`, sumC(loose.map(roomC)), { big: 1, bar: 1 }) : ''}
@@ -1601,17 +1724,17 @@ async function renderStructure(root, o) {
         : tids.map(t => [typeColor(t), tName(t)]);
       const active = p && p.active && (!f || f.active);
       return `<div class="card">${crumb([[p.name, 'p:' + a], [f ? f.name : 'No floor']])}${pageHead(esc(f ? f.name : 'No floor') + (f && !f.active ? ' <span class="badge damaged">Deactivated</span>' : ''),
-        ro ? '' : `${f ? `<button class="btn sec sm" data-act="editfloor:${f.id}">Rename</button><button class="btn sec sm" data-act="${f.active ? 'off' : 'on'}:floors:${f.id}">${f.active ? 'Deactivate' : 'Reactivate'}</button>` : ''}${active ? `<button class="btn" data-act="addrooms:${a}:${b}">+ Add rooms</button>` : ''}`)}
+        ro ? '' : `${f ? `<button class="btn sec sm" data-act="editfloor:${f.id}">Rename</button><button class="btn sec sm" data-act="${f.active ? 'off' : 'on'}:floors:${f.id}">${f.active ? 'Deactivate' : 'Reactivate'}</button>` : ''}${canEdit() ? `<button class="btn sec sm" data-act="printfloor:${a}:${b}">Print QR</button>` : ''}${active && rs.length ? `<button class="btn sec sm" data-act="spread:${a}:${b}">Spread assets</button>` : ''}${active ? `<button class="btn" data-act="addrooms:${a}:${b}">+ Add rooms</button>` : ''}`)}
         ${kv([['Rooms', rs.length], ['Assets', fcnt.total], ['Audited', pctTxt(fcnt)]])}
         <div class="ph" style="margin:12px 0 0"><h3 style="margin:0">Rooms by type</h3><div class="pa"><span class="mute" style="font-size:13px">Colour by</span><div class="seg"><button data-color="audit" class="${st.color === 'audit' ? 'on' : ''}">Audit status</button><button data-color="type" class="${st.color === 'type' ? 'on' : ''}">Room type</button></div></div></div>
         <div class="legend">${legend.map(l => `<span><i style="background:${l[0]}"></i>${esc(l[1])}</span>`).join('')}</div>
-        ${tids.map(t => { const g = rs.filter(r => (r.room_type_id || '') === t).sort(natSort); return `<h3>${esc(tName(t))} <span class="mute">(${g.length})</span></h3><div class="tiles">${g.map(r => tile('r:' + r.id, r.name, roomC(r).total + ' assets', roomC(r), { col: st.color === 'type' ? typeColor(t) : auditCol(roomC(r)), off: !r.active, drag: ro ? '' : r.id })).join('')}</div>`; }).join('') || '<p class="mute">No rooms on this floor yet.</p>'}</div>`;
+        ${tids.map(t => { const g = rs.filter(r => (r.room_type_id || '') === t).sort(natSort); return `<h3>${esc(tName(t))} <span class="mute">(${g.length})</span>${!ro && canEdit() ? ` <button class="lnk" data-act="printtype:${a}:${b}:${t || 'un'}">Print QR</button>` : ''}</h3><div class="tiles">${g.map(r => tile('r:' + r.id, r.name, roomC(r).total + ' assets', roomC(r), { col: st.color === 'type' ? typeColor(t) : auditCol(roomC(r)), off: !r.active, drag: ro ? '' : r.id })).join('')}</div>`; }).join('') || '<p class="mute">No rooms on this floor yet.</p>'}</div>`;
     }
     const r = roomById(a), p = propById(r.property_id), f = r.floor_id ? floorById(r.floor_id) : null, rc = roomC(r);
     return `<div class="card">${crumb([[p.name, 'p:' + p.id], [f ? f.name : 'No floor', `f:${p.id}:${f ? f.id : 'nf'}`], [tName(r.room_type_id)], [r.name]])}${pageHead(esc(r.name) + (r.active ? '' : ' <span class="badge damaged">Deactivated</span>'),
-      `${ro ? '' : `<button class="btn sec sm" data-act="editroom:${r.id}">Edit room</button><button class="btn sec sm" data-act="${r.active ? 'off' : 'on'}:rooms:${r.id}">${r.active ? 'Deactivate' : 'Reactivate'}</button>`}<button class="btn" data-act="openlist:${r.id}">Open in Assets list</button>`)}
+      `${ro ? '' : `<button class="btn sec sm" data-act="editroom:${r.id}">Edit room</button><button class="btn sec sm" data-act="${r.active ? 'off' : 'on'}:rooms:${r.id}">${r.active ? 'Deactivate' : 'Reactivate'}</button>`}${!ro && canEdit() ? `<button class="btn sec sm" data-act="printroom:${r.id}">Print QR</button>` : ''}<button class="btn ${!ro && r.active ? 'sec sm' : ''}" data-act="openlist:${r.id}">Open in Assets list</button>${!ro && r.active ? `<button class="btn sec sm" data-act="assignex:${r.id}">Assign existing</button><button class="btn" data-act="addasset:${r.id}">+ Add asset</button>` : ''}`)}
       ${kv([['Room type', esc(tName(r.room_type_id))], ['Floor', esc(f ? f.name : 'No floor')], ['Assets', rc.total], ['Audited', pctTxt(rc)]])}
-      <h3>Assets in this room</h3><div id="ra" class="tw"><p class="mute">Loading...</p></div></div>`;
+      <h3>Assets in this room</h3><div id="rbar" class="legend"></div><div id="ra" class="tw"><p class="mute">Loading...</p></div></div>`;
   };
 
   const afterDetail = async () => {
@@ -1622,8 +1745,15 @@ async function renderStructure(root, o) {
     if (st.sel !== 'r:' + rid || !$('#ra', root)) return;
     if (error) { $('#ra', root).innerHTML = `<p class="err">${esc(error.message)}</p>`; return; }
     $('#ra', root).innerHTML = data.length
-      ? `<p class="mute">${count > data.length ? `Showing ${data.length} of ${count}. Use Open in Assets list for all.` : `${count} asset(s).`}</p><table><thead><tr><th>Tag</th><th>Item</th><th>Status</th><th>Audited</th></tr></thead><tbody>${data.map(a => `<tr class="clk" data-id="${a.id}"><td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${badge(a.status)}</td><td>${a.last_audited_at ? esc(new Date(a.last_audited_at).toLocaleDateString()) : '<span class="mute">never</span>'}</td></tr>`).join('')}</tbody></table>`
+      ? `<p class="mute">${count > data.length ? `Showing ${data.length} of ${count}. Use Open in Assets list for all.` : `${count} asset(s).`}</p><table><thead><tr>${ro ? '' : '<th style="width:28px"><input type="checkbox" id="pickall" style="width:auto;margin:0" title="Tick all shown"></th>'}<th>Tag</th><th>Item</th><th>Status</th><th>Audited</th></tr></thead><tbody>${data.map(a => `<tr class="clk" data-id="${a.id}">${ro ? '' : `<td><input type="checkbox" class="pick" data-id="${a.id}" style="width:auto;margin:0" ${st.pick.has(a.id) ? 'checked' : ''}></td>`}<td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${badge(a.status)}</td><td>${a.last_audited_at ? esc(new Date(a.last_audited_at).toLocaleDateString()) : '<span class="mute">never</span>'}</td></tr>`).join('')}</tbody></table>`
       : '<p class="mute">No assets in this room yet.</p>';
+    bar();
+  };
+  const bar = () => {
+    const b = $('#rbar', root); if (!b) return;
+    const n = st.pick.size;
+    b.innerHTML = ro || !n ? '' : `<b>${n} ticked</b><button class="btn sec sm" data-act="tmove">Move</button><button class="btn sec sm" data-act="tstatus">Change status</button>${canEdit() ? '<button class="btn sec sm" data-act="tprint">Print QR</button>' : ''}${can('procurement') ? '<button class="btn sec sm" data-act="tdeact">Deactivate</button>' : ''}<button class="lnk" data-act="tclear">Clear</button>`;
+    const all = $('#pickall', root); if (all) { const boxes = [...root.querySelectorAll('input.pick')]; all.checked = boxes.length > 0 && boxes.every(c => c.checked); }
   };
 
   const reveal = key => {      // open every level above a node so it is visible in the tree
@@ -1633,7 +1763,7 @@ async function renderStructure(root, o) {
     else if (kind === 'p') st.open[key] = true;
   };
   const choose = key => {
-    if (st.sel === key && key[0] !== 'r' && !st.q) st.open[key] = !st.open[key]; else { st.sel = key; reveal(key); }
+    if (st.sel === key && key[0] !== 'r' && !st.q) st.open[key] = !st.open[key]; else { if (st.sel !== key) st.pick.clear(); st.sel = key; reveal(key); }
     draw();
     if (window.innerWidth <= 760) $('#stdet', root).scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -1653,9 +1783,28 @@ async function renderStructure(root, o) {
       const rec = x === 'properties' ? propById(y) : x === 'floors' ? floorById(y) : roomById(y);
       await setActive(x, y, what === 'on', reload, `the ${x === 'properties' ? 'property' : x === 'floors' ? 'floor' : 'room'} "${rec ? rec.name : ''}"`);
     }
+    else if (what === 'addasset') mAddAsset(roomById(x), reload);
+    else if (what === 'assignex') mAssignExisting(roomById(x), reload);
+    else if (what === 'spread') mSpread(x, y, reload);
+    else if (what === 'printroom') { const r = roomById(x); S.printPre = { place: { p: r.property_id, f: r.floor_id && floorById(r.floor_id) ? r.floor_id : '__nf', t: r.room_type_id || '__un', r: r.id } }; go('#/print'); }
+    else if (what === 'printfloor') { S.printPre = { place: { p: x, f: y === 'nf' ? '__nf' : y } }; go('#/print'); }
+    else if (what === 'printtype') { S.printPre = { place: { p: x, f: y === 'nf' ? '__nf' : y, t: z === 'un' ? '__un' : z } }; go('#/print'); }
+    else if (what === 'printprop') { S.printPre = { place: { p: x } }; go('#/print'); }
+    else if (what === 'auditprop') { AUD.prop = x; go('#/audit'); }
+    else if (what === 'tclear') { st.pick.clear(); root.querySelectorAll('input.pick').forEach(c => { c.checked = false; }); bar(); }
+    else if (what === 'tmove') mMove([...st.pick], roomById(parse(st.sel)[1]), async () => { st.pick.clear(); await reload(); });
+    else if (what === 'tstatus') mStatus([...st.pick], async () => { st.pick.clear(); await reload(); });
+    else if (what === 'tprint') { S.printPre = { ids: [...st.pick] }; go('#/print'); }
+    else if (what === 'tdeact') await deactivateAssets([...st.pick], async () => { st.pick.clear(); await reload(); });
     else if (what === 'openlist') { const r = roomById(x); resetList({ fp: r.property_id, fr: r.id, frn: r.name }); go('#/assets'); }
   };
   root.onclick = e => {
+    const pk = e.target.closest('input.pick,#pickall');
+    if (pk) {
+      if (pk.id === 'pickall') root.querySelectorAll('input.pick').forEach(c => { c.checked = pk.checked; if (pk.checked) st.pick.add(c.dataset.id); else st.pick.delete(c.dataset.id); });
+      else if (pk.checked) st.pick.add(pk.dataset.id); else st.pick.delete(pk.dataset.id);
+      return bar();
+    }
     const act = e.target.closest('[data-act]'); if (act) { e.preventDefault(); return void doAct(act.dataset.act).catch(fail); }
     const col = e.target.closest('[data-color]'); if (col) { st.color = col.dataset.color; return draw(); }
     const tr = e.target.closest('tr[data-id]'); if (tr) return go('#/asset/' + tr.dataset.id);
