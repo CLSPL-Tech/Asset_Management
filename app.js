@@ -119,8 +119,8 @@ async function getAsset(id) {
 }
 
 /* ---------- tiny SVG charts (no library) ---------- */
-const C_OK = '#16a34a', C_WARN = '#f59e0b', C_BAD = '#e11d48', C_BLUE = '#2563eb', C_GREY = '#cbd5e1', C_PUR = '#7c3aed';
-const PALETTE = ['#2563eb', '#16a34a', '#f59e0b', '#e11d48', '#7c3aed', '#0891b2', '#ea580c', '#db2777', '#65a30d', '#4f46e5'];
+const C_OK = '#16a34a', C_WARN = '#f59e0b', C_BAD = '#e11d48', C_BLUE = '#B5532D', C_GREY = '#cbd5e1', C_PUR = '#7c3aed';
+const PALETTE = ['#B5532D', '#16a34a', '#f59e0b', '#e11d48', '#7c3aed', '#0891b2', '#ea580c', '#db2777', '#65a30d', '#4f46e5'];
 function donut(parts, centre, sub) {      // parts: [[label, value, colour]]
   const tot = parts.reduce((n, p) => n + Number(p[1]), 0), R = 54, CIRC = 2 * Math.PI * R;
   let off = 0;
@@ -147,7 +147,8 @@ async function boot() {
 
 function showLogin() {
   $('#nav').innerHTML = ''; $('#who').textContent = ''; $('#logout').style.display = 'none';
-  view.innerHTML = `<div class="card" style="max-width:420px;margin:30px auto">
+  view.innerHTML = `<div class="card login">
+    <img src="logo.png" alt="Curated Living Solutions">
     <h2>Sign in</h2>
     <label>Email</label><input id="em" type="email" autocomplete="username">
     <label>Password</label><input id="pw" type="password" autocomplete="current-password">
