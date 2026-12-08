@@ -149,7 +149,7 @@ async function boot() {
 }
 
 function showLogin() {
-  $('#nav').innerHTML = ''; $('#who').textContent = ''; $('#logout').style.display = 'none';
+  document.body.classList.remove('hasside'); $('#side').innerHTML = ''; S.navMod = null; $('#nav').innerHTML = ''; $('#who').textContent = ''; $('#logout').style.display = 'none';
   view.innerHTML = `<div class="card login">
     <img src="logo.png" alt="Curated Living Solutions">
     <h2>Sign in</h2>
@@ -187,53 +187,32 @@ async function afterLogin() {
       return;
     }
     if (S.mods.asset) await loadMaster();
-    $('#nav').onclick = e => { const b = e.target.closest('button'); if (b) go('#/' + b.dataset.v); };
     S.navMod = null;
     route();
   } catch (e) { fail(e); }
 }
 
-function setNav(mod) {
-  if (S.navMod === mod) return; S.navMod = mod;
-  $('#modname').textContent = mod === 'po' ? 'Procurement' : mod === 'asset' ? 'Asset Manager' : '';
-  const side = $('#side');
-  document.body.classList.toggle('hasside', mod === 'po');
-  if (mod === 'po') {
-    $('#nav').innerHTML = '';
-    side.innerHTML = PO_SIDE(S.poRole).map(([g, items]) => `<div class="sg">${esc(g)}</div>` + items.map(([k, t]) => `<a href="#/${k}" data-v="${k}">${esc(t)}<span class="sbd" data-b="${k}"></span></a>`).join('')).join('')
-      + (S.mods.asset ? '<div class="sg">Other</div><a href="#/' + TABS[S.profile.role][0][0] + '">Asset Manager</a>' : '') + (S.mods.asset ? '<a href="#/home">Home</a>' : '');
-    poSideCounts();
-  } else {
-    side.innerHTML = '';
-    $('#nav').innerHTML = mod === 'asset' ? TABS[S.profile.role].map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('') : '';
-  }
+/* One shell for everything: the left sidebar has the procurement groups and, below them, the Asset Manager group. */
+const landing = () => S.mods.po ? '#/po/dash' : '#/' + TABS[S.profile.role][0][0];
+function setNav() {
+  if (S.navMod === 'shell') return; S.navMod = 'shell';
+  $('#modname').textContent = S.mods.po ? 'Procurement' : 'Asset Manager';
+  document.body.classList.add('hasside');
+  $('#nav').innerHTML = '';
+  const link = (k, t, po) => `<a href="#/${k}" data-v="${k}">${esc(t)}${po ? `<span class="sbd" data-b="${k}"></span>` : ''}</a>`;
+  const assetHtml = S.mods.asset ? '<div class="sg">Asset Manager</div>' + TABS[S.profile.role].filter(([k]) => !(S.mods.po && k === 'audit')).map(([k, t]) => link(k, t, false)).join('') : '';
+  const grp = ([g, items]) => `<div class="sg">${esc(g)}</div>` + items.map(([k, t]) => link(k, t, true)).join('');
+  let h = '';
+  if (S.mods.po) { const gs = PO_SIDE(S.poRole), wi = gs.findIndex(g => g[0] === 'Workflow'); h = gs.slice(0, wi + 1).map(grp).join('') + assetHtml + gs.slice(wi + 1).map(grp).join(''); }
+  else h = assetHtml;
+  $('#side').innerHTML = h;
+  if (S.mods.po) poSideCounts();
 }
 async function poSideCounts() {
   const c = await poHomeCounts(); if (c.err) return;
   const set = (k, n) => { const el = document.querySelector(`.sbd[data-b="${k}"]`); if (el) el.textContent = n ? String(n) : ''; };
   set('po/inbox', c.inbox); set('po/indents', c.indents); set('po/rfqs', c.rfqs); set('po/docs', c.orders); set('po/receipts', c.receipts); set('po/invoices', c.invoices); set('po/installs', c.installs); set('po/discards', c.discards);
 }
-function viewHome() {
-  setNav('home');
-  const t = (href, title, text, k) => `<a class="mtile" href="${href}"><h3>${title} <span class="sbd hb" data-h="${k || ''}"></span></h3><p>${text}</p></a>`;
-  const po = S.mods.po;
-  view.innerHTML = `<h2>Welcome, ${esc(S.profile.full_name || S.profile.email)}</h2>` +
-    (po ? `<h3 class="hsec">Procurement</h3><div class="mtiles">` +
-      t('#/po/inbox', 'My approvals', 'Requests waiting for your decision, and the ones you sent.', 'inbox') +
-      t('#/po/indents', '1. Indent', 'Ask for something to be bought or done.', 'indents') +
-      t('#/po/rfqs', '2. Source', 'Collect quotes, compare, award a vendor.', 'rfqs') +
-      t('#/po/docs', '3. Procure', 'Purchase orders and work orders, amendments, advance certificates.', 'orders') +
-      t('#/po/receipts', '4. Receive', 'Goods received or work done against an order.', 'receipts') +
-      t('#/po/invoices', '5. Pay', 'Invoices, 3-way match and payments.', 'invoices') +
-      t('#/po/installs', '6. Install', 'Turn received items into tagged assets.', 'installs') +
-      (S.mods.asset ? t('#/audit', '7. Audit', 'Room-by-room asset audit in the Asset Manager.') : '') +
-      t('#/po/discards', '8. Discard', 'Write off or dispose of an asset with approval.', 'discards') +
-      t('#/po/reports', 'Reports', 'Dashboards and exports.') +
-      (S.poRole !== 'user' ? t('#/po/masters', 'Masters', 'Projects, vendors, items, terms, companies.') : '') + '</div>' : '') +
-    (S.mods.asset ? `<h3 class="hsec">Asset Manager</h3><div class="mtiles">` + t('#/' + TABS[S.profile.role][0][0], 'Asset Manager', 'Assets, QR codes, scanning and audits.') + '</div>' : '');
-  if (po) poHomeCounts().then(c => { if (c.err) return; document.querySelectorAll('.hb').forEach(el => { const n = c[el.dataset.h]; el.textContent = n ? String(n) : ''; }); });
-}
-
 /* ---------- router ---------- */
 async function stopScanner() {
   if (stopScanner.s) { try { await stopScanner.s.stop(); } catch (e) { /* already stopped */ } try { stopScanner.s.clear(); } catch (e) { /* ignore */ } stopScanner.s = null; }
@@ -243,25 +222,22 @@ async function route() {
   await stopScanner();
   view.onclick = null; view.onchange = null; view.oninput = null;
   const parts = (location.hash || '').split('/');
-  const both = S.mods.asset && S.mods.po;
-  if (!parts[1]) { if (both) return viewHome(); parts[1] = S.mods.po ? 'po' : TABS[S.profile.role][0][0]; }
-  if (parts[1] === 'home') return viewHome();
+  if (!parts[1] || parts[1] === 'home') return go(landing());
+  setNav();
   if (parts[1] === 'po') {
-    if (!S.mods.po) return viewHome();
-    setNav('po');
+    if (!S.mods.po) return go(landing());
     const sub = parts[2] || 'dash', navKey = 'po/' + (PO_NAVKEY[sub] || sub);
     document.querySelectorAll('#side a').forEach(b => b.classList.toggle('on', b.dataset.v === navKey));
     poSideCounts();
     try { await poRoute(parts.slice(2)); } catch (e) { fail(e); }
     return;
   }
-  if (!S.mods.asset) return viewHome();
-  setNav('asset');
+  if (!S.mods.asset) return go(landing());
   const v = parts[1], arg = parts[2];
   if (v === 'settings' && S.lastV !== 'settings') TS.settings = mkTS();   // the structure tree always starts collapsed
   S.lastV = v;
   const navKey = ['assets', 'asset', 'form', 'import', 'users', 'properties'].includes(v) && canEdit() ? 'settings' : v === 'auditroom' ? 'audit' : v;
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === navKey));
+  document.querySelectorAll('#side a').forEach(b => b.classList.toggle('on', b.dataset.v === (navKey === 'audit' && S.mods.po ? 'audit' : navKey)));
   try {
     if (v === 'summary') await viewSummary();
     else if (v === 'assets') await viewAssets();
