@@ -1,0 +1,294 @@
+/* PO / WO module - part 2: router, advance certificate, reports, dashboard, masters (with import) and users. */
+const PO_TABS = r => [['po/dash', 'Dashboard'], ['po/docs', 'Documents'], ['po/reports', 'Reports'], ...(r !== 'user' ? [['po/masters', 'Masters']] : []), ...(r === 'admin' ? [['po/users', 'Users']] : [])];
+async function poRoute(a) {
+  if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
+  const [p, x, y] = a;
+  if (!p || p === 'dash') return poDash();
+  if (p === 'docs') return poDocs();
+  if (p === 'doc') return poDoc(x);
+  if (p === 'print') return poPrint(x);
+  if (p === 'adv') return poAdvance(x, y);
+  if (p === 'reports') return poReports();
+  if (p === 'masters' && poCan('procurement', 'admin')) return poMasters(x);
+  if (p === 'users' && poCan('admin')) return poUsers();
+  view.innerHTML = '<p>Page not available for your role.</p>';
+}
+async function poHomeCounts() {
+  const q = s => sb.from('po_documents').select('id', { count: 'exact', head: true }).eq('status', s);
+  const [d, a] = await Promise.all([q('draft'), q('approved')]);
+  return { drafts: d.count || 0, approved: a.count || 0, err: d.error || a.error };
+}
+
+/* ---------- advance certificate ---------- */
+const PA = { d: null, ctx: null, timer: 0 };
+const advLabel = (type, input, mode) => type === 'PERCENT' ? `${input}% ${mode === 'INCL' ? 'Incl GST' : 'Excl GST'}` : 'Fixed amount Rs. ' + poMoney0(input);
+function poCertHtml(d, ctx, calc, f) {
+  const pr = ctx.project || {}, ve = ctx.vendor || {};
+  const rows = [
+    ['1. Original Contract Value', calc.original], ['2. Net Change by Variation Orders', calc.variation], ['3. Final Contract Value', calc.final],
+    [`4. Advance Certified (${advLabel(f.type, f.input, f.mode)})`, calc.advance_total], ['5. Gross Certified Till Date', calc.advance_total],
+    ['6. Deduction of Mobilisation Advance', 0], ['7. Deduction of Retention Amount', 0], ['8. Any Other Deductions', calc.other],
+    ['9. Total Net Certified till date', r2(calc.advance_total - calc.other)], ['10. Less Previous Certificates', calc.prev],
+    ['11. Balance to finish (Incl GST)', calc.balance], ['12. Current Net Payment Due', calc.net]];
+  return `<div class="podoc cert"><div class="chead"><div class="big">${esc(pr.company_name)}</div><div class="tag">ADVANCE CERTIFICATION</div></div>
+    <div class="crow"><div><b>Project Name</b> : ${esc(pr.name)}<br><b>Package Description</b> : ${esc(d.narration)}<br><b>Purchase/Work Order No</b> : ${esc(d.base_no)}<br><b>Purchase/Work Order Val</b> : Rs. ${poMoney0(d.grand_total)}<br><b>Expense Type</b> : ${esc(d.expense_type)}</div>
+      <div><b>Vendor Name</b> : ${esc(ve.name)}<br><b>GST No</b> : ${esc(ve.gstin)}<br><b>PAN No</b> : ${esc(ve.pan)}<br><b>RA Bill No</b> : Advance Payment<br><b>Date of Invoice</b> : ${esc(f.invDate ? poDate(f.invDate) : poDate(new Date().toISOString()))}<br><b>Invoice Number</b> : ${esc(f.inv)}</div></div>
+    <div class="cline"></div><div class="chd">Claim Summary</div>
+    <table class="ctab">${rows.map((r, i) => `<tr><td class="desc">${esc(r[0])}</td><td class="dots">............................</td><td>Rs.</td><td class="val" style="font-weight:${i === 11 ? 700 : 400}">${poMoney(r[1])}</td></tr>`).join('')}</table>
+    <div class="amount"><b>Amount certified in words:</b><br>${esc(poWords(calc.net))}</div>
+    <div style="margin-top:10px"><b>REMARKS:</b><ol><li>Any statutory deductions required to be made apart from the above shall be made at Accounts Department</li><li>Payments made to be verified for correctness</li><li>All transactions in Indian Rupees</li></ol></div>
+    <div class="cbox"><b>Any Specific Comments to Accounts Department :</b></div>
+    <table class="sig"><tr><td>Prepared By</td><td>Recommended For P.O</td><td>Recommended For Payment</td><td>Approved For Payment</td></tr><tr><td><div class="sl"></div></td><td><div class="sl"></div></td><td><div class="sl"></div></td><td><div class="sl"></div></td></tr><tr><td>Date</td><td>Date</td><td>Date</td><td>Date</td></tr></table></div>`;
+}
+async function poAdvance(id, certId) {
+  await poLoad();
+  const { data: d, error } = await sb.from('po_documents').select('*').eq('id', id).maybeSingle();
+  if (error) throw error; if (!d) { view.innerHTML = '<div class="card">Document not found.</div>'; return; }
+  const ctx = await poPrintCtx(d); PA.d = d; PA.ctx = ctx;
+  const { data: certs } = await sb.from('po_advance_certs').select('*, po_documents!inner(base_no)').eq('po_documents.base_no', d.base_no).order('created_at', { ascending: false });
+  const saved = certId ? (certs || []).find(c => c.id === certId) : null;
+  if (saved) {
+    const f = { type: saved.advance_type, input: saved.advance_input, mode: saved.gst_mode, inv: saved.invoice_no, invDate: saved.invoice_date };
+    view.innerHTML = `<div class="ph noprint"><h2>Advance certificate</h2><div class="pa"><button class="btn sec" id="abk">&larr; Back</button><button class="btn" id="apr">Print / Save as PDF</button></div></div>${poCertHtml(d, ctx, saved.result, f)}`;
+    $('#abk').onclick = () => go('#/po/doc/' + id); $('#apr').onclick = () => window.print(); return;
+  }
+  const last = (certs || [])[0], prevDef = last ? r2(Number(last.result.advance_total) - Number(last.result.other)) : 0;
+  view.innerHTML = `<div class="ph noprint"><h2>Advance certificate - ${esc(docNo(d))}</h2><div class="pa"><button class="btn sec" id="abk">&larr; Back</button></div></div>
+    <div class="pdgrid noprint"><div class="card"><div class="kv2">
+      <div><label>Advance basis</label><select id="at"><option value="PERCENT">Percentage of order</option><option value="FIXED">Fixed amount</option></select></div>
+      <div><label id="alab">Advance %</label><input id="ai" type="number" min="0" step="any"></div>
+      <div><label>GST treatment</label><select id="am"><option value="INCL">Including GST</option><option value="EXCL">Excluding GST</option></select></div>
+      <div><label>Previous certified (till date)</label><input id="ap" type="number" min="0" step="any" value="${prevDef}"></div>
+      <div><label>Other deductions</label><input id="ao" type="number" min="0" step="any" value="0"></div>
+      <div><label>Invoice number</label><input id="ainv"></div><div><label>Invoice date</label><input id="ainvd" type="date"></div></div>
+      <p class="mute">Enter the advance certified up to date. The balance and net payment are calculated for you.</p>
+      <div class="pa" style="margin-top:8px"><button class="btn" id="asave">Save certificate</button><button class="btn sec" id="aprint">Save and print</button></div></div>
+      <div class="card"><h3 style="margin-top:0">Summary</h3><div id="asum"><p class="mute">Enter the advance.</p></div></div></div><div id="aprev"></div>`;
+  $('#abk').onclick = () => go('#/po/doc/' + id);
+  const form = () => ({ type: $('#at').value, input: poNum($('#ai').value), mode: $('#am').value, prev: poNum($('#ap').value), other: poNum($('#ao').value), inv: $('#ainv').value.trim(), invDate: $('#ainvd').value });
+  const calc = async () => {
+    const f = form(); $('#alab').textContent = f.type === 'PERCENT' ? 'Advance %' : 'Advance amount (Rs.)';
+    if (!f.input) { $('#aprev').innerHTML = ''; return null; }
+    const { data, error: e } = await sb.rpc('po_calc_advance', { p_doc: id, p_type: f.type, p_input: f.input, p_mode: f.mode, p_prev: f.prev, p_other: f.other });
+    if (e) { fail(e); return null; }
+    $('#asum').innerHTML = `<div class="trow"><span>Final contract value</span><b>${poMoney(data.final)}</b></div><div class="trow"><span>Advance (base)</span><b>${poMoney(data.advance_base)}</b></div><div class="trow"><span>GST on advance</span><b>${poMoney(data.advance_gst)}</b></div><div class="trow"><span>Advance total (${data.advance_pct}% of order)</span><b>${poMoney(data.advance_total)}</b></div><div class="trow grand"><span>Net payment due</span><b>${poMoney(data.net)}</b></div><div class="trow"><span>Balance to finish</span><b>${poMoney(data.balance)}</b></div>`;
+    $('#aprev').innerHTML = poCertHtml(d, ctx, data, f); return data;
+  };
+  view.oninput = view.onchange = () => { clearTimeout(PA.timer); PA.timer = setTimeout(calc, 350); };
+  const save = async print => {
+    const f = form(); if (!f.input) throw new Error('Enter the advance.');
+    const { data, error: e } = await sb.rpc('po_save_advance', { p_doc: id, p_type: f.type, p_input: f.input, p_mode: f.mode, p_prev: f.prev, p_other: f.other, p_inv: f.inv, p_inv_date: f.invDate || null });
+    if (e) throw e; toast('Certificate saved'); if (print) { await calc(); window.print(); } else go('#/po/adv/' + id + '/' + data);
+  };
+  $('#asave').onclick = () => save(false).catch(fail); $('#aprint').onclick = () => save(true).catch(fail);
+}
+
+/* ---------- reports ---------- */
+const PR = { rows: [], f: { st: '', type: '', proj: '', vend: '', exp: '', from: '', to: '', latest: true } };
+async function poReports() {
+  await poLoad();
+  const o = (arr, cur) => arr.map(([v, t]) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  const exps = [...new Set([...PD_EXP, ...PO.projects.map(p => p.expense_type).filter(Boolean)])];
+  view.innerHTML = pageHead('Reports', '<button class="btn sec" id="rx" disabled>Download Excel</button>') + `<div class="card"><div class="filters">
+    <select id="rs"><option value="">Any status</option>${o(Object.entries(POSTAT), PR.f.st)}</select><select id="rt"><option value="">PO and WO</option>${o([['PO', 'PO'], ['WO', 'WO']], PR.f.type)}</select>
+    <select id="rp"><option value="">All projects</option>${o(PO.projects.map(p => [p.id, p.name]), PR.f.proj)}</select><select id="rv"><option value="">All vendors</option>${o(PO.vendors.map(p => [p.id, p.name]), PR.f.vend)}</select>
+    <select id="re"><option value="">Any expense type</option>${o(exps.map(x => [x, x]), PR.f.exp)}</select>
+    <label class="inl">From <input type="date" id="rf" value="${PR.f.from}"></label><label class="inl">To <input type="date" id="rto" value="${PR.f.to}"></label>
+    <label class="chk"><input type="checkbox" id="rl" ${PR.f.latest ? 'checked' : ''}> Latest version only</label><button class="btn" id="rrun" style="margin:0">Run report</button></div></div><div id="rres"></div>`;
+  const run = async () => {
+    const f = PR.f = { st: $('#rs').value, type: $('#rt').value, proj: $('#rp').value, vend: $('#rv').value, exp: $('#re').value, from: $('#rf').value, to: $('#rto').value, latest: $('#rl').checked };
+    $('#rres').innerHTML = '<p class="mute">Loading...</p>'; let out = [], from = 0;
+    for (;;) {
+      let q = sb.from('po_doc_list').select('*').order('doc_date', { ascending: false }).order('doc_no');
+      if (f.st) q = q.eq('status', f.st); if (f.type) q = q.eq('doc_type', f.type); if (f.proj) q = q.eq('project_id', f.proj); if (f.vend) q = q.eq('vendor_id', f.vend);
+      if (f.exp) q = q.eq('expense_type', f.exp); if (f.from) q = q.gte('doc_date', f.from); if (f.to) q = q.lte('doc_date', f.to); if (f.latest) q = q.eq('is_latest', true);
+      const { data, error } = await q.range(from, from + 999); if (error) throw error;
+      out = out.concat(data); if (data.length < 1000 || out.length >= 10000) break; from += 1000;
+    }
+    PR.rows = out; const live = out.filter(r => r.status !== 'void'), tot = live.reduce((n, r) => n + Number(r.grand_total), 0);
+    $('#rx').disabled = !out.length;
+    $('#rres').innerHTML = `<div class="stats"><div class="stat"><b>${out.length}</b><span>Documents</span></div><div class="stat"><b>${poShort(tot)}</b><span>Total value (excluding void)</span></div></div><div class="card"><div class="tw"><table><thead><tr><th>Number</th><th>Type</th><th>Project</th><th>Vendor</th><th>Date</th><th>Expense</th><th>Status</th><th class="num">Value</th></tr></thead><tbody>${out.map(r => `<tr class="clk" data-id="${r.id}"><td>${esc(r.doc_no)}</td><td>${esc(r.doc_type)}</td><td>${esc(r.project_name)}</td><td>${esc(r.vendor_name)}</td><td>${esc(poDate(r.doc_date))}</td><td>${esc(r.expense_type)}</td><td>${poBadge(r.status)}</td><td class="num">${poMoney0(r.grand_total)}</td></tr>`).join('')}</tbody></table></div>${out.length >= 10000 ? '<p class="err">Showing the first 10,000. Narrow the filters.</p>' : ''}</div>`;
+    $('#rres').onclick = e => { const tr = e.target.closest('tr.clk'); if (tr) go('#/po/doc/' + tr.dataset.id); };
+  };
+  $('#rrun').onclick = () => run().catch(fail);
+  $('#rx').onclick = () => {
+    const rows = PR.rows.map(r => ({ Number: r.doc_no, Type: r.doc_type, Project: r.project_name, Vendor: r.vendor_name, Date: r.doc_date, Narration: r.narration, 'Expense type': r.expense_type, Status: r.status, 'Sub total': Number(r.subtotal), 'Total': Number(r.grand_total), 'Amendment impact': Number(r.impact) }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'PO_WO'); XLSX.writeFile(wb, 'PO_WO_report_' + today() + '.xlsx');
+  };
+  await run();
+}
+
+/* ---------- dashboard ---------- */
+function vbars(rows) {      // rows: [{label, value}] simple column chart (SVG)
+  if (!rows.length) return '<p class="mute">No data.</p>';
+  const W = 640, H = 210, pad = 28, max = Math.max(1, ...rows.map(r => r.value)), bw = Math.min(46, (W - 2 * pad) / rows.length - 8);
+  const step = (W - 2 * pad) / rows.length;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Monthly spend">${rows.map((r, i) => { const h = Math.max(2, (H - 60) * r.value / max), x = pad + i * step + (step - bw) / 2;
+    return `<rect x="${x}" y="${H - 28 - h}" width="${bw}" height="${h}" rx="3" fill="#B5532D"><title>${esc(r.label)}: ${poMoney0(r.value)}</title></rect><text x="${x + bw / 2}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#667085">${esc(r.label)}</text><text x="${x + bw / 2}" y="${H - 32 - h}" text-anchor="middle" font-size="10" fill="#1d2330">${poShort(r.value)}</text>`; }).join('')}</svg>`;
+}
+const PDASH = { from: '', to: '', vend: '', proj: '' };
+async function poDash() {
+  await poLoad();
+  view.innerHTML = pageHead('Procurement dashboard', '') + `<div class="card"><div class="filters"><label class="inl">From <input type="date" id="df" value="${PDASH.from}"></label><label class="inl">To <input type="date" id="dt" value="${PDASH.to}"></label>
+    <select id="dv"><option value="">All vendors</option>${PO.vendors.map(v => `<option value="${v.id}" ${PDASH.vend === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>
+    <select id="dp"><option value="">All projects</option>${PO.projects.map(v => `<option value="${v.id}" ${PDASH.proj === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div></div><div id="dres"><p class="mute">Loading...</p></div>`;
+  const load = async () => {
+    Object.assign(PDASH, { from: $('#df').value, to: $('#dt').value, vend: $('#dv').value, proj: $('#dp').value });
+    const { data: r, error } = await sb.rpc('po_dashboard', { p_from: PDASH.from || null, p_to: PDASH.to || null, p_vendor: PDASH.vend || null, p_project: PDASH.proj || null }); if (error) throw error;
+    const tv = r.top_vendors || [], tp = r.top_projects || [];
+    $('#dres').innerHTML = `<p class="mute">Spend counts the latest issued version of each PO / WO.</p>
+      <div class="stats"><div class="stat"><b>${poShort(r.spend)}</b><span>Total spend</span></div><div class="stat"><b>${r.docs}</b><span>Documents</span></div><div class="stat"><b>${r.vendors}</b><span>Vendors</span></div><div class="stat"><b>${r.projects}</b><span>Projects</span></div><div class="stat"><b>${r.concentration}%</b><span>Top 5 vendor share</span></div>
+      <div class="stat clk" id="dd"><b>${r.drafts}</b><span>Drafts</span></div><div class="stat clk" id="da"><b>${r.awaiting_issue}</b><span>Approved, to issue</span></div></div>
+      <div class="grid2"><div class="card"><h3 style="margin-top:0">Monthly spend</h3>${vbars((r.monthly || []).map(m => ({ label: m.month, value: Number(m.amount) })))}</div>
+      <div class="card"><h3 style="margin-top:0">Vendor share</h3>${tv.length ? donut(tv.slice(0, 8).map((v, i) => [v.name, poShort(v.amount), PALETTE[i % PALETTE.length]]).map((p, i) => [p[0], Number(tv[i].amount) ? p[1] : 0, p[2]]), poShort(r.spend), 'total') : '<p class="mute">No data.</p>'}</div>
+      <div class="card"><h3 style="margin-top:0">Top vendors</h3>${tv.length ? hbars(tv.map(v => ({ label: v.name, segs: [[Number(v.amount), '#B5532D', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div>
+      <div class="card"><h3 style="margin-top:0">Top projects</h3>${tp.length ? hbars(tp.map(v => ({ label: v.name, segs: [[Number(v.amount), '#111111', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div></div>
+      <div class="card"><h3 style="margin-top:0">High value documents (Rs. 10 lakh and above)</h3>${(r.high_value || []).length ? `<div class="tw"><table><thead><tr><th>Number</th><th>Vendor</th><th>Project</th><th class="num">Amount</th></tr></thead><tbody>${r.high_value.map(h => `<tr class="clk" data-id="${h.id}"><td>${esc(h.base_no)}-A${h.amend_no}</td><td>${esc(h.vendor)}</td><td>${esc(h.project)}</td><td class="num">${poMoney0(h.amount)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">None.</p>'}</div>`;
+    $('#dres').onclick = e => { const tr = e.target.closest('tr.clk'); if (tr) go('#/po/doc/' + tr.dataset.id); };
+    $('#dd').onclick = () => { Object.assign(PL, { st: 'draft', page: 0, latest: true }); go('#/po/docs'); }; $('#da').onclick = () => { Object.assign(PL, { st: 'approved', page: 0, latest: true }); go('#/po/docs'); };
+  };
+  ['df', 'dt', 'dv', 'dp'].forEach(id => { $('#' + id).onchange = () => load().catch(fail); });
+  await load();
+}
+
+/* ---------- masters ---------- */
+const PMS = {
+  vendors: { title: 'Vendors', table: 'po_vendors', list: () => PO.vendors, cols: [['code', 'Code'], ['name', 'Name'], ['gstin', 'GSTIN'], ['state', 'State'], ['contact', 'Contact'], ['phone', 'Phone']], conflict: 'name',
+    fields: [['name', 'Name', 'text', 1], ['code', 'Vendor code'], ['gstin', 'GSTIN (NA if none)'], ['pan', 'PAN'], ['state', 'State'], ['contact', 'Contact person'], ['phone', 'Phone'], ['email', 'Email'], ['address', 'Address', 'area']],
+    map: { code: ['vendor code', 'code'], name: ['vendor name', 'name'], state: ['state'], gstin: ['gst number', 'gstin', 'gst no'], contact: ['contact person', 'contact'], phone: ['phone', 'mobile'], email: ['mail id', 'email'], address: ['full address', 'address'], pan: ['pan no', 'pan'] }, req: ['name'] },
+  items: { title: 'Items', table: 'po_items', list: () => PO.items, cols: [['code', 'Code'], ['name', 'Name'], ['category', 'Category'], ['hsn', 'HSN/SAC'], ['unit', 'Unit'], ['gst', 'GST %']], conflict: 'code',
+    fields: [['code', 'Item code', 'text', 1], ['name', 'Name', 'text', 1], ['category', 'Category'], ['hsn', 'HSN / SAC'], ['unit', 'Unit'], ['gst', 'GST %', 'number'], ['description', 'Description', 'area']],
+    map: { code: ['item code', 'code'], category: ['gift items', 'category'], name: ['item name', 'name'], description: ['item description', 'description'], hsn: ['hsn/sac', 'hsn', 'hsn code'], unit: ['unit', 'uom'], gst: ['gst', 'gst %', 'gst%'] }, req: ['code', 'name'] },
+  projects: { title: 'Projects', table: 'po_projects', list: () => PO.projects, cols: [['code', 'Code'], ['name', 'Name'], ['company_name', 'Company'], ['gstin', 'GSTIN'], ['state', 'State'], ['incharge', 'In-charge']], conflict: 'name',
+    fields: [['name', 'Project name', 'text', 1], ['code', 'Project code (used in numbers)', 'text', 1], ['company_name', 'Company name'], ['gstin', 'Company GSTIN (NA if none)'], ['pan', 'Company PAN'], ['city', 'City'], ['state', 'State'], ['incharge', 'Site in-charge'], ['incharge_phone', 'In-charge phone'], ['expense_type', 'Expense type'], ['budget', 'Budget', 'number'], ['address', 'Work address', 'area']],
+    map: { name: ['project name', 'name'], city: ['city / location', 'city'], company_name: ['company name'], gstin: ['mapped gstin', 'gstin'], pan: ['pan'], address: ['full work address', 'address'], state: ['state'], code: ['project code', 'code'], budget: ['budget'], expense_type: ['expense type'], incharge: ['project incharge', 'incharge'] }, req: ['name', 'code'] }
+};
+const PMT = { tab: 'vendors', q: '', page: 0, off: false };
+const PM_TABS = [['vendors', 'Vendors'], ['items', 'Items'], ['projects', 'Projects'], ['terms', 'Terms'], ['settings', 'Settings']];
+async function poMasters(tab) {
+  await poLoad(); if (tab) PMT.tab = tab; if (!PM_TABS.some(t => t[0] === PMT.tab)) PMT.tab = 'vendors';
+  view.innerHTML = pageHead('Masters', '') + `<div class="tabs2">${PM_TABS.map(([k, t]) => `<button class="chip ${PMT.tab === k ? 'on' : ''}" data-t="${k}">${t}</button>`).join('')}</div><div id="pmb"></div>`;
+  $('.tabs2').onclick = e => { const b = e.target.closest('button'); if (b) { PMT.tab = b.dataset.t; PMT.q = ''; PMT.page = 0; poMasters(); } };
+  if (PMT.tab === 'terms') return poTermsMaster($('#pmb'));
+  if (PMT.tab === 'settings') return poSettingsMaster($('#pmb'));
+  poMasterList($('#pmb'));
+}
+function poMasterList(box) {
+  const cfg = PMS[PMT.tab], PAGE_M = 50;
+  const draw = () => {
+    const q = PMT.q.toLowerCase(), all = cfg.list(), rows = all.filter(r => (PMT.off || r.active) && (!q || cfg.cols.some(c => String(r[c[0]] ?? '').toLowerCase().includes(q))));
+    const from = PMT.page * PAGE_M, part = rows.slice(from, from + PAGE_M);
+    $('#pml').innerHTML = `<div class="tw"><table><thead><tr>${cfg.cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${part.map(r => `<tr class="${r.active ? '' : 'off'}">${cfg.cols.map(c => `<td>${esc(r[c[0]])}</td>`).join('')}<td class="nw"><button class="btn sec sm" data-e="${r.id}">Edit</button> <button class="btn sec sm" data-a="${r.id}">${r.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('') || `<tr><td colspan="${cfg.cols.length + 1}" class="mute">Nothing found.</td></tr>`}</tbody></table></div>
+      <p class="mute">${rows.length ? `${from + 1}-${from + part.length} of ${rows.length}` : ''}</p><div class="pg"><button class="btn sec sm" id="pmp" ${PMT.page ? '' : 'disabled'}>&larr; Prev</button> <button class="btn sec sm" id="pmn" ${from + part.length >= rows.length ? 'disabled' : ''}>Next &rarr;</button></div>`;
+    $('#pml').onclick = e => {
+      const eb = e.target.closest('[data-e]'), ab = e.target.closest('[data-a]');
+      if (eb) poMasterForm(cfg, all.find(r => r.id === eb.dataset.e), draw);
+      if (ab) { const r = all.find(x => x.id === ab.dataset.a); poMasterActive(cfg, r, draw); }
+    };
+    const p = $('#pmp'), n = $('#pmn'); if (p) p.onclick = () => { PMT.page--; draw(); }; if (n) n.onclick = () => { PMT.page++; draw(); };
+  };
+  box.innerHTML = `<div class="ph"><div class="pa" style="margin-left:0"><input id="pmq" placeholder="Search ${cfg.title.toLowerCase()}" value="${esc(PMT.q)}" style="width:240px"><label class="chk"><input type="checkbox" id="pmo" ${PMT.off ? 'checked' : ''}> show deactivated</label></div>
+    <div class="pa"><button class="btn sec" id="pmi">Import file</button><button class="btn" id="pma">+ Add</button></div></div><div class="card" id="pml"></div>`;
+  $('#pmq').oninput = e => { PMT.q = e.target.value; PMT.page = 0; draw(); }; $('#pmo').onchange = e => { PMT.off = e.target.checked; PMT.page = 0; draw(); };
+  $('#pma').onclick = () => poMasterForm(cfg, null, draw); $('#pmi').onclick = () => poImport(cfg, draw);
+  draw();
+}
+function poMasterForm(cfg, row, redraw) {
+  const body = cfg.fields.map(([k, label, type, req]) => type === 'area' ? `<label>${label}</label><textarea id="mf_${k}" rows="2">${esc(row && row[k])}</textarea>` : `<label>${label}${req ? ' *' : ''}</label><input id="mf_${k}" ${type === 'number' ? 'type="number" step="any"' : ''} value="${esc(row && row[k])}">`).join('');
+  modal({ title: (row ? 'Edit ' : 'Add ') + cfg.title.replace(/s$/, '').toLowerCase(), body, wide: true, onSave: async () => {
+    const rec = {}; cfg.fields.forEach(([k, l, type, req]) => { let v = mval('mf_' + k); if (req && !v) throw new Error(l + ' is required.'); rec[k] = v === '' ? null : (type === 'number' ? Number(v) : v); });
+    if (cfg.table === 'po_projects' && rec.code) rec.code = rec.code.toUpperCase().replace(/\s+/g, '');
+    if (cfg.table === 'po_items' && rec.gst == null) rec.gst = 18;
+    const { error } = row ? await sb.from(cfg.table).update(rec).eq('id', row.id) : await sb.from(cfg.table).insert(rec);
+    if (error) throw new Error(/duplicate key/i.test(error.message) ? 'That name or code already exists.' : error.message);
+  }, after: async () => { await poLoad(true); redraw(); } });
+}
+async function poMasterActive(cfg, r, redraw) {
+  if (r.active && !(await confirmBox(`Deactivate ${r.name}? It is hidden from new documents. Old documents keep it.`, 'Deactivate'))) return;
+  const { error } = await sb.from(cfg.table).update({ active: !r.active }).eq('id', r.id); if (error) throw error;
+  await poLoad(true); redraw();
+}
+function poSettingsMaster(box) {
+  const s = PO.settings, can_ = poCan('admin');
+  box.innerHTML = `<div class="card" style="max-width:560px"><h3 style="margin-top:0">Default signatories</h3><p class="mute">Filled in on every new document. You can still change them on a draft.</p>
+    <label>Sanctioned by</label><input id="ss1" value="${esc(s.sanctioned_by)}" ${can_ ? '' : 'disabled'}><label>Authorised signatory</label><input id="ss2" value="${esc(s.authorised_signatory)}" ${can_ ? '' : 'disabled'}>
+    ${can_ ? '<button class="btn" id="ssave">Save</button>' : '<p class="mute">Only an admin can change these.</p>'}</div>`;
+  const b = $('#ssave'); if (b) b.onclick = async () => {
+    const { error } = await sb.from('po_settings').upsert([{ key: 'sanctioned_by', value: mval('ss1') }, { key: 'authorised_signatory', value: mval('ss2') }]); if (error) return fail(error);
+    await poLoad(true); toast('Saved');
+  };
+}
+function poTermsMaster(box) {
+  const draw = () => {
+    const part = t => PO.terms.filter(x => x.doc_type === t).sort((a, b) => a.clause_no - b.clause_no);
+    box.innerHTML = `<div class="ph"><p class="mute" style="margin:0;max-width:640px">Standard clauses printed on every document. Fill-in fields: ${['PAYMENT_TERMS', 'LEAD_TIME', 'TRANSPORT', 'LOADING', 'UNLOADING', 'MATADI', 'SITE_INCHARGE', 'SITE_CONTACT', 'COMPANY_NAME', 'VENDOR_NAME', 'WORK_PLACE', 'VENDOR_CONTACT', 'VENDOR_PHONE', 'WARRANTY_DLP', 'RETENTION_MONEY'].map(k => `<code>{{${k}}}</code>`).join(' ')}</p><div class="pa"><button class="btn" id="tadd">+ Add clause</button></div></div>
+      ${['PO', 'WO'].map(t => `<div class="card"><h3 style="margin-top:0">${t === 'PO' ? 'Purchase order' : 'Work order'} terms</h3><div class="tw"><table><tbody>${part(t).map(r => `<tr class="${r.active ? '' : 'off'}"><td style="width:50px"><b>${r.clause_no}</b></td><td>${esc(r.clause_text)}</td><td class="nw"><button class="btn sec sm" data-e="${r.id}">Edit</button> <button class="btn sec sm" data-a="${r.id}">${r.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('') || '<tr><td class="mute">No clauses.</td></tr>'}</tbody></table></div></div>`).join('')}`;
+    $('#tadd').onclick = () => form(null);
+    box.onclick = async e => {
+      const eb = e.target.closest('[data-e]'), ab = e.target.closest('[data-a]');
+      if (eb) form(PO.terms.find(r => r.id === eb.dataset.e));
+      if (ab) { const r = PO.terms.find(x => x.id === ab.dataset.a); const { error } = await sb.from('po_terms').update({ active: !r.active }).eq('id', r.id); if (error) return fail(error); await poLoad(true); draw(); }
+    };
+  };
+  const form = row => modal({ title: row ? 'Edit clause' : 'Add clause', wide: true, body: `<label>Applies to</label><select id="tt" ${row ? 'disabled' : ''}><option value="PO" ${row && row.doc_type === 'PO' ? 'selected' : ''}>PO</option><option value="WO" ${row && row.doc_type === 'WO' ? 'selected' : ''}>WO</option></select>
+    <label>Clause number</label><input id="tn" type="number" min="1" value="${row ? row.clause_no : ''}"><label>Text</label><textarea id="tx" rows="4">${esc(row && row.clause_text)}</textarea>`,
+    onSave: async () => {
+      const rec = { doc_type: $('#tt').value, clause_no: Number(mval('tn')), clause_text: mval('tx') }; if (!rec.clause_no || !rec.clause_text) throw new Error('Number and text are required.');
+      const { error } = row ? await sb.from('po_terms').update({ clause_no: rec.clause_no, clause_text: rec.clause_text }).eq('id', row.id) : await sb.from('po_terms').insert(rec);
+      if (error) throw new Error(/duplicate key/i.test(error.message) ? 'That clause number is already used.' : error.message);
+    }, after: async () => { await poLoad(true); draw(); } });
+  draw();
+}
+
+/* ---------- import from the old sheet (csv or xlsx; the headers of the sheet are recognised) ---------- */
+function poImport(cfg, redraw) {
+  modal({ title: 'Import ' + cfg.title.toLowerCase(), wide: true, save: 'Import', body: `<p class="mute">Choose a CSV or Excel file with the same column headings as the old sheet. Rows that already exist (same ${cfg.conflict}) are updated.</p><input type="file" id="pif" accept=".csv,.xlsx,.xls"><div id="pis"></div>`,
+    init: () => {
+      $('#pif').onchange = async e => {
+        const f = e.target.files[0]; if (!f) return; const st = $('#pis'); st.textContent = 'Reading...';
+        try { const wb = f.name.toLowerCase().endsWith('.csv') ? XLSX.read(await f.text(), { type: 'string' }) : XLSX.read(await f.arrayBuffer());
+          const raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }); const res = poParseRows(cfg, raw);
+          poImport.rows = res.rows; st.innerHTML = `<p><b>${res.rows.length}</b> rows ready${res.skipped ? `, <span class="err">${res.skipped} skipped (missing ${cfg.req.join(' / ')})</span>` : ''}${res.dups ? `, ${res.dups} repeated rows merged` : ''}.</p>`;
+        } catch (er) { poImport.rows = []; st.innerHTML = `<p class="err">${esc(er.message)}</p>`; }
+      };
+    },
+    onSave: async () => {
+      const rows = poImport.rows || []; if (!rows.length) throw new Error('Choose a file first.');
+      for (let i = 0; i < rows.length; i += 500) { const { error } = await sb.from(cfg.table).upsert(rows.slice(i, i + 500), { onConflict: cfg.conflict }); if (error) throw new Error(error.message); }
+      toast(rows.length + ' rows imported');
+    }, after: async () => { await poLoad(true); redraw(); } });
+}
+function poParseRows(cfg, raw) {
+  const norm = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const keys = Object.keys(cfg.map); let hi = -1;
+  for (let i = 0; i < Math.min(raw.length, 15); i++) { const hs = raw[i].map(norm); if (keys.filter(k => cfg.map[k].some(a => hs.includes(a))).length >= 2) { hi = i; break; } }
+  if (hi < 0) throw new Error('Could not find the heading row. Check the column names.');
+  const hs = raw[hi].map(norm), col = {}; keys.forEach(k => { const ix = hs.findIndex(h => cfg.map[k].includes(h)); if (ix >= 0) col[k] = ix; });
+  const actCol = hs.indexOf('active'), seen = new Map(); let skipped = 0, dups = 0;
+  raw.slice(hi + 1).forEach(r => {
+    if (!r.some(c => String(c).trim() !== '')) return;
+    const rec = {}; keys.forEach(k => { if (col[k] == null) return; let v = String(r[col[k]] ?? '').replace(/\s+/g, ' ').trim(); rec[k] = v === '' ? null : v; });
+    if (cfg.req.some(k => !rec[k])) { skipped++; return; }
+    if (rec.gstin) rec.gstin = rec.gstin.toUpperCase();
+    if ('gst' in rec) { let g = poNum(rec.gst, 18); if (g > 0 && g < 1) g *= 100; rec.gst = g; }
+    if ('budget' in rec) rec.budget = rec.budget == null ? null : poNum(rec.budget, null);
+    if ('code' in rec && cfg.table === 'po_projects') rec.code = rec.code.toUpperCase().replace(/\s+/g, '');
+    if (cfg.table === 'po_projects' && rec.incharge) { const m = rec.incharge.match(/(\d{10})\s*$/); if (m) rec.incharge_phone = m[1]; }
+    if (actCol >= 0 && String(r[actCol]).trim().toUpperCase() === 'NO') rec.active = false;
+    const key = String(rec[cfg.conflict]).toLowerCase(); if (seen.has(key)) dups++; seen.set(key, rec);
+  });
+  return { rows: [...seen.values()], skipped, dups };
+}
+
+/* ---------- users (admin) ---------- */
+async function poUsers() {
+  const { data, error } = await sb.rpc('po_users'); if (error) throw error;
+  view.innerHTML = pageHead('PO / WO users', '<button class="btn red" id="pclr">Remove demo documents</button>') + `<div class="card"><p class="mute">Roles for PO / WO only. Asset Manager roles are set in Asset Manager &gt; Settings &gt; Users.</p><div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Asset Manager role</th><th>PO / WO role</th></tr></thead><tbody>${(data || []).map(u => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td><td>${esc(ROLE_LABEL[u.asset_role] || u.asset_role)}</td><td><select data-u="${u.id}"><option value="">No access</option>${Object.entries(PO_ROLE_LABEL).map(([k, t]) => `<option value="${k}" ${u.po_role === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>
+    <p class="mute"><b>User</b>: create and edit own drafts, view everything. <b>Procurement</b>: also approve, issue, amend, edit masters. <b>Admin</b>: also users, void, default signatories.</p></div>`;
+  view.onchange = async e => {
+    const s = e.target.closest('select[data-u]'); if (!s) return;
+    const { error: er } = await sb.rpc('po_set_role', { p_user: s.dataset.u, p_role: s.value || null });
+    if (er) { fail(er); return poUsers(); } toast('Saved');
+  };
+  $('#pclr').onclick = async () => { if (!(await confirmBox('Remove all demo (test) documents and their certificates? Real documents are not touched.', 'Remove demo documents'))) return; const { data: n, error: er } = await sb.rpc('po_clear_test'); if (er) return fail(er); toast(n + ' demo documents removed'); };
+}

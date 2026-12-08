@@ -25,6 +25,9 @@ const STATUSES = ['working', 'repairable', 'damaged'];
 /* ---------- small helpers ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const tagOf = a => 'AST-' + String(a.tag_no).padStart(5, '0');
+const itemOf = a => S.allItems.find(i => i.name === a.item_type);
+const isMovable = a => { const i = itemOf(a); return !i || i.movable !== false; };
+const classBadge = a => isMovable(a) ? '<span class="badge working">Movable</span>' : '<span class="badge repairable">Non-movable</span>';
 const money = n => (n == null || n === '') ? '-' : Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 const can = (...roles) => roles.includes(S.profile && S.profile.role);
 const canEdit = () => can('procurement', 'projects');
@@ -172,19 +175,37 @@ async function afterLogin() {
       view.innerHTML = '<div class="card" style="max-width:480px;margin:30px auto"><h2>Access blocked</h2><p>Your account has been blocked. Please contact Procurement.</p></div>';
       return;
     }
-    S.profile = pf;
-    $('#who').textContent = (pf.full_name || pf.email) + ' - ' + ROLE_LABEL[pf.role];
+    S.profile = pf; S.userId = user.id;
+    const pr = await sb.from('po_roles').select('role').eq('user_id', user.id).maybeSingle();   // table may not exist yet: ignore errors
+    S.poRole = pr && !pr.error && pr.data ? pr.data.role : null;
+    S.mods = { asset: pf.role !== 'pending', po: !!S.poRole };
+    $('#who').textContent = (pf.full_name || pf.email) + ' - ' + [S.mods.asset ? ROLE_LABEL[pf.role] : '', S.mods.po ? 'PO/WO ' + PO_ROLE_LABEL[S.poRole] : ''].filter(Boolean).join(', ');
     $('#logout').style.display = '';
-    if (pf.role === 'pending') {
+    if (!S.mods.asset && !S.mods.po) {
       $('#nav').innerHTML = '';
-      view.innerHTML = '<div class="card" style="max-width:480px;margin:30px auto"><h2>Waiting for approval</h2><p>Your account is created, but you have no access yet. Ask Procurement to give you a role (Settings > Users), then sign in again.</p></div>';
+      view.innerHTML = '<div class="card" style="max-width:480px;margin:30px auto"><h2>Waiting for approval</h2><p>Your account is created, but you have no access yet. Ask Procurement to give you a role, then sign in again.</p></div>';
       return;
     }
-    await loadMaster();
-    $('#nav').innerHTML = TABS[pf.role].map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('');
+    if (S.mods.asset) await loadMaster();
     $('#nav').onclick = e => { const b = e.target.closest('button'); if (b) go('#/' + b.dataset.v); };
+    S.navMod = null;
     route();
   } catch (e) { fail(e); }
+}
+
+function setNav(mod) {
+  if (S.navMod === mod) return; S.navMod = mod;
+  $('#modname').textContent = mod === 'po' ? 'PO / WO' : mod === 'asset' ? 'Asset Manager' : '';
+  $('#nav').innerHTML = mod === 'po' ? PO_TABS(S.poRole).map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('')
+    : mod === 'asset' ? TABS[S.profile.role].map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('') : '';
+}
+function viewHome() {
+  setNav('home');
+  const t = (href, title, text, extra) => `<a class="mtile" href="${href}"><h3>${title}</h3><p>${text}</p>${extra || ''}</a>`;
+  view.innerHTML = `<h2>Welcome, ${esc(S.profile.full_name || S.profile.email)}</h2><div class="mtiles">` +
+    (S.mods.po ? t('#/po/dash', 'PO / WO', 'Purchase orders, work orders, vendors, reports.', '<small id="pohc" class="mute"></small>') : '') +
+    (S.mods.asset ? t('#/' + TABS[S.profile.role][0][0], 'Asset Manager', 'Assets, QR codes, scanning and audits.') : '') + '</div>';
+  if (S.mods.po) poHomeCounts().then(c => { const el = $('#pohc'); if (el && !c.err) el.textContent = c.drafts + ' drafts, ' + c.approved + ' approved waiting to issue'; });
 }
 
 /* ---------- router ---------- */
@@ -192,12 +213,27 @@ async function stopScanner() {
   if (stopScanner.s) { try { await stopScanner.s.stop(); } catch (e) { /* already stopped */ } try { stopScanner.s.clear(); } catch (e) { /* ignore */ } stopScanner.s = null; }
 }
 async function route() {
-  if (!S.profile || S.profile.role === 'pending') return;
+  if (!S.profile || !S.mods || (!S.mods.asset && !S.mods.po)) return;
   await stopScanner();
-  view.onclick = null; view.onchange = null;
+  view.onclick = null; view.onchange = null; view.oninput = null;
   const parts = (location.hash || '').split('/');
-  const v = parts[1] || TABS[S.profile.role][0][0], arg = parts[2];
-  const navKey = ['assets', 'asset', 'form', 'import', 'users', 'properties'].includes(v) && canEdit() ? 'settings' : v;
+  const both = S.mods.asset && S.mods.po;
+  if (!parts[1]) { if (both) return viewHome(); parts[1] = S.mods.po ? 'po' : TABS[S.profile.role][0][0]; }
+  if (parts[1] === 'home') return viewHome();
+  if (parts[1] === 'po') {
+    if (!S.mods.po) return viewHome();
+    setNav('po');
+    const sub = parts[2] || 'dash', navKey = 'po/' + (['doc', 'print', 'adv'].includes(sub) ? 'docs' : sub);
+    document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === navKey));
+    try { await poRoute(parts.slice(2)); } catch (e) { fail(e); }
+    return;
+  }
+  if (!S.mods.asset) return viewHome();
+  setNav('asset');
+  const v = parts[1], arg = parts[2];
+  if (v === 'settings' && S.lastV !== 'settings') TS.settings = mkTS();   // the structure tree always starts collapsed
+  S.lastV = v;
+  const navKey = ['assets', 'asset', 'form', 'import', 'users', 'properties'].includes(v) && canEdit() ? 'settings' : v === 'auditroom' ? 'audit' : v;
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === navKey));
   try {
     if (v === 'summary') await viewSummary();
@@ -208,6 +244,7 @@ async function route() {
     else if (v === 'import') viewImport();
     else if (v === 'scan') viewScan();
     else if (v === 'audit') await viewAudit();
+    else if (v === 'auditroom') await viewAuditRoom(arg);
     else if (v === 'report') await viewReport();
     else if (v === 'settings' && can('procurement', 'projects')) await viewSettings();
     else if (v === 'properties') go('#/assets');   // merged into the Assets tab
@@ -672,7 +709,7 @@ async function viewAsset(id) {
       <h2>${tagOf(a)} - ${esc(a.name || a.item_type)} ${badge(a.status)}</h2>
       ${a.photo_url ? `<img class="photo" src="${esc(a.photo_url)}" alt="asset photo">` : ''}
       <div class="tw"><table>
-        <tr><th>Item type</th><td>${esc(a.item_type)}</td></tr>
+        <tr><th>Item type</th><td>${esc(a.item_type)} ${classBadge(a)}</td></tr>
         <tr><th>Name</th><td>${esc(a.name) || '-'}</td></tr>
         <tr><th>Size</th><td>${esc(a.size) || '-'}</td></tr>
         <tr><th>Description</th><td>${esc(a.description) || '-'}</td></tr>
@@ -1233,7 +1270,8 @@ async function viewAudit() {
     </div>
     <p id="asum" class="mute">Loading...</p><div id="achart"></div>
     <div class="tw"><table><thead><tr><th>Room / area</th><th class="num">Assets</th><th class="num">Not audited</th></tr></thead><tbody id="arows"></tbody></table></div>
-    <p class="mute">Tap a room to see which assets in it are not audited. Then scan each one at the property and press Audited OK.</p></div>`;
+    <p class="mute">Tap a room to audit it: you see its assets, scan each one, then save. <a href="#" id="aopen">Open the not-audited list instead</a>.</p></div>
+    <div class="card" id="aprops" style="display:none"><h3 style="margin-top:0">All properties: audit progress</h3><div id="aprb"></div></div>`;
   const openList = (roomId, roomName) => {
     Object.assign(L, { page: 0, q: '', fp: AUD.prop, ft: '', fs: '', fr: roomId || '', frn: roomName || '' });
     const d = sinceDate(); L.fa = d ? 'before' : 'no'; L.fd = d || '';
@@ -1247,12 +1285,118 @@ async function viewAudit() {
     $('#asum').innerHTML = `<b>${pend}</b> of ${total} asset(s) at ${esc(propName(AUD.prop))} are not audited. ${pend ? '<a href="#" id="aall">Show all of them</a>' : ''}`;
     $('#achart').innerHTML = `<div class="grid2"><div>${donut([['Audited', total - pend, C_OK], ['Not audited', pend, C_BAD]], total ? Math.round(100 * (total - pend) / total) + '%' : '-', 'done')}</div></div>` + hbars(rows.slice(0, 25).map(r => ({ label: r.room_name, segs: [[r.total - r.pending, C_OK, 'Audited'], [r.pending, C_BAD, 'Not audited']] })));
     $('#arows').innerHTML = rows.map((r, i) => `<tr class="click" data-i="${i}"><td>${esc(r.room_name)}</td><td class="num">${r.total}</td><td class="num">${r.pending ? '<b>' + r.pending + '</b>' : '<span class="mute">0</span>'}</td></tr>`).join('') || '<tr><td colspan="3" class="mute">No rooms or assets yet.</td></tr>';
-    $('#arows').onclick = e => { const tr = e.target.closest('tr[data-i]'); if (tr) { const r = rows[Number(tr.dataset.i)]; openList(r.in_store ? 'STORE' : r.room_id, r.room_name); } };
+    $('#arows').onclick = e => { const tr = e.target.closest('tr[data-i]'); if (tr) { const r = rows[Number(tr.dataset.i)]; go('#/auditroom/' + (r.in_store ? 'S-' + AUD.prop : r.room_id)); } };
     if ($('#aall')) $('#aall').onclick = e => { e.preventDefault(); openList('', ''); };
+    $('#aopen').onclick = e => { e.preventDefault(); openList('', ''); };
+    if (S.props.length > 1) {
+      try {
+        const all = await auditRows(sinceDate()), byP = new Map();
+        all.forEach(r => { const x = byP.get(r.property_id) || { name: r.property_name, t: 0, a: 0 }; x.t += Number(r.total); x.a += Number(r.audited); byP.set(r.property_id, x); });
+        const list = [...byP.values()].filter(x => x.t > 0).sort((x, y) => (y.t - y.a) - (x.t - x.a));
+        if (list.length) { $('#aprops').style.display = ''; $('#aprb').innerHTML = hbars(list.map(x => ({ label: x.name, segs: [[x.a, C_OK, 'Audited'], [x.t - x.a, C_BAD, 'Not audited']], note: x.a + ' / ' + x.t + ' (' + Math.round(100 * x.a / x.t) + '%)' }))); }
+      } catch (er) { /* the chart is optional */ }
+    }
   };
   $('#aprop').onchange = () => { AUD.prop = $('#aprop').value; draw(); };
   $('#adays').onchange = () => { AUD.days = $('#adays').value; draw(); };
   draw();
+}
+
+/* ---------- Audit a room: list its assets, scan them, save ---------- */
+const AR = { key: '', ticked: new Set(), wrong: [] };
+async function viewAuditRoom(key) {
+  const isStore = String(key).startsWith('S-'), propId = isStore ? key.slice(2) : (roomById(key) || {}).property_id;
+  if (!propId || !propById(propId)) { view.innerHTML = '<div class="card">Room not found. <a href="#/audit">Back to To audit</a></div>'; return; }
+  if (AR.key !== key) { AR.key = key; AR.ticked = new Set(); AR.wrong = []; }
+  const where = isStore ? 'Store' : roomById(key).name, title = propName(propId) + ' / ' + where;
+  const since = AUD.days === 'never' ? null : new Date(Date.now() - Number(AUD.days) * 864e5).toISOString();
+  let rows = [];
+  const load = async () => {
+    rows = [];
+    for (let from = 0; ; from += 1000) {
+      let q = sb.from('active_assets').select('id,tag_no,item_type,category,name,size,status,last_audited_at,last_audited_by').eq('property_id', propId).eq('in_store', isStore);
+      if (!isStore) q = q.eq('room_id', key);
+      const { data, error } = await q.order('tag_no').range(from, from + 999); if (error) throw error;
+      rows = rows.concat(data); if (data.length < 1000) break;
+    }
+  };
+  const isDone = a => !!a.last_audited_at && (!since || a.last_audited_at >= since);
+  const draw = () => {
+    const done = rows.filter(isDone).length, tk = [...AR.ticked].filter(id => rows.some(r => r.id === id && !isDone(r))).length;
+    $('#arsum').innerHTML = `<b>${done}</b> of ${rows.length} already audited${tk ? `, <b>${tk}</b> scanned or ticked, waiting to be saved` : ''}.`;
+    $('#arsave').disabled = !AR.ticked.size; $('#arsave').textContent = AR.ticked.size ? `Save audit (${AR.ticked.size})` : 'Save audit';
+    $('#arrows').innerHTML = rows.map(a => `<tr class="${AR.ticked.has(a.id) ? 'tk' : ''}"><td><input type="checkbox" class="arc" data-id="${a.id}" ${AR.ticked.has(a.id) ? 'checked' : ''}></td><td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${classBadge(a)}</td><td>${badge(a.status)}</td><td>${isDone(a) ? '<span class="ok">' + esc(new Date(a.last_audited_at).toLocaleDateString()) + '</span>' : '<span class="mute">not audited</span>'}</td></tr>`).join('') || '<tr><td colspan="6" class="mute">No assets here yet.</td></tr>';
+    const w = $('#arwrong'); if (w) w.innerHTML = AR.wrong.length ? '<h3>Found here but recorded elsewhere</h3>' + AR.wrong.map(x => `<p>${esc(x)}</p>`).join('') : '';
+  };
+  view.innerHTML = `<p class="crumbs"><a href="#/audit">To audit</a> / ${esc(title)}</p><div class="card"><h2>Audit: ${esc(title)}</h2>
+    <p id="arsum" class="mute">Loading...</p>
+    <div class="pa" style="margin:0 0 8px;justify-content:flex-start"><button class="btn" id="arscan">Scan an asset</button><button class="btn sec" id="arall">Tick all not audited</button><button class="btn sec" id="arclr">Clear ticks</button></div>
+    <div id="arreader" style="display:none"></div><p class="mute" id="armsg"></p>
+    <div class="row"><input id="artag" placeholder="Or type a tag number, e.g. 12"><button class="btn sec" id="artagb" style="margin:0">Add</button></div>
+    <div id="arfound"></div>
+    <div class="tw"><table><thead><tr><th style="width:28px"></th><th>Tag</th><th>Item</th><th>Class</th><th>Status</th><th>Audited</th></tr></thead><tbody id="arrows"></tbody></table></div>
+    <div id="arwrong"></div>
+    <div class="pa" style="margin-top:10px;justify-content:flex-start"><button class="btn" id="arsave" disabled>Save audit</button><button class="btn sec" id="arlist">Open in Assets list</button></div>
+    <p class="mute">Scanning only ticks an asset. Nothing is recorded until you press Save audit. Your location is checked when you save.</p></div>`;
+  try { await load(); } catch (e) { return fail(e); }
+  draw();
+  const tick = (a, msg) => { AR.ticked.add(a.id); draw(); toast(msg || tagOf(a) + ' ticked'); };
+  const handle = async a => {
+    $('#arfound').innerHTML = '';
+    if (!a) return toast('No asset found', true);
+    if (!a.property_id) return toast(tagOf(a) + ' is not assigned to a property yet', true);
+    if (rows.some(r => r.id === a.id)) return rows.find(r => r.id === a.id) && (AR.ticked.has(a.id) ? toast(tagOf(a) + ' is already ticked') : tick(a));
+    const there = propName(a.property_id) + ' / ' + roomLabel(a);
+    AR.wrong.push(tagOf(a) + ' (' + a.item_type + ') is recorded at ' + there);
+    draw();
+    if (can('procurement')) {
+      $('#arfound').innerHTML = `<div class="card" style="border-top-color:#f59e0b"><b>${tagOf(a)} ${esc(a.item_type)}</b> is recorded at <b>${esc(there)}</b>, but it is here.<br><button class="btn" id="armove">Move it to ${esc(where)} and tick</button> <button class="btn sec" id="arkeep">Leave it where it is recorded</button></div>`;
+      $('#arkeep').onclick = () => { $('#arfound').innerHTML = ''; };
+      $('#armove').onclick = async () => {
+        try {
+          $('#armove').disabled = true; const pos = await getPos(4000);
+          const { error } = await sb.rpc('audit_move', { p_asset: a.id, p_property: propId, p_room: isStore ? null : key, p_to_store: isStore, p_note: 'Moved during audit', p_lat: pos && pos.lat, p_lng: pos && pos.lng });
+          if (error) throw error;
+          AR.wrong = AR.wrong.filter(x => !x.startsWith(tagOf(a) + ' ')); AR.ticked.add(a.id); await load(); S.types = null; $('#arfound').innerHTML = ''; draw(); toast('Moved and ticked');
+        } catch (e) { $('#armove').disabled = false; fail(e); }
+      };
+    } else $('#arfound').innerHTML = `<div class="card" style="border-top-color:#f59e0b"><b>${tagOf(a)} ${esc(a.item_type)}</b> is recorded at <b>${esc(there)}</b>, not in this room. It was noted below. Ask Procurement to move it.</div>`;
+  };
+  const byTag = async n => { const { data, error } = await sb.from('assets').select('*').eq('tag_no', n).eq('active', true).maybeSingle(); if (error) throw error; return data; };
+  const byId = async id => { const { data, error } = await sb.from('assets').select('*').eq('id', id).eq('active', true).maybeSingle(); if (error) throw error; return data; };
+  $('#artagb').onclick = async () => { try { const n = parseInt(($('#artag').value.match(/\d+/) || [])[0], 10); if (!n) return toast('Type a tag number', true); await handle(await byTag(n)); $('#artag').value = ''; } catch (e) { fail(e); } };
+  $('#artag').onkeydown = e => { if (e.key === 'Enter') $('#artagb').click(); };
+  let last = '', lastAt = 0;
+  $('#arscan').onclick = async () => {
+    const box = $('#arreader');
+    if (stopScanner.s) { await stopScanner(); box.style.display = 'none'; $('#arscan').textContent = 'Scan an asset'; $('#armsg').textContent = ''; return; }
+    box.style.display = ''; $('#armsg').textContent = 'Starting camera...'; $('#arscan').textContent = 'Stop camera';
+    const sc = new Html5Qrcode('arreader'); stopScanner.s = sc;
+    sc.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 220, height: 220 } }, async txt => {
+      const id = parseId(txt); if (!id || (id === last && Date.now() - lastAt < 3000)) return; last = id; lastAt = Date.now();
+      try { await handle(await byId(id)); } catch (e) { fail(e); }
+    }, () => {}).then(() => { $('#armsg').textContent = 'Point the camera at an asset QR label. Keep scanning; each one is ticked.'; })
+      .catch(() => { $('#armsg').innerHTML = '<span class="err">Camera not available. Allow camera access, or type the tag number.</span>'; stopScanner.s = null; box.style.display = 'none'; $('#arscan').textContent = 'Scan an asset'; });
+  };
+  $('#arrows').onchange = e => { const c = e.target.closest('.arc'); if (!c) return; if (c.checked) AR.ticked.add(c.dataset.id); else AR.ticked.delete(c.dataset.id); draw(); };
+  $('#arall').onclick = () => { rows.filter(a => !isDone(a)).forEach(a => AR.ticked.add(a.id)); draw(); };
+  $('#arclr').onclick = () => { AR.ticked.clear(); draw(); };
+  $('#arlist').onclick = () => { Object.assign(L, { page: 0, q: '', fp: propId, ft: '', fs: '', fr: isStore ? 'STORE' : key, frn: where, fa: '', fd: '' }); go('#/assets'); };
+  $('#arsave').onclick = async () => {
+    const ids = [...AR.ticked]; if (!ids.length) return;
+    const btn = $('#arsave'); btn.disabled = true;
+    try {
+      btn.textContent = 'Checking location...'; const pos = await getPos(5000); let ok = 0;
+      for (const id of ids) {
+        btn.textContent = `Saving ${ok + 1} of ${ids.length}...`;
+        const { error } = await sb.rpc('audit_asset', { p_asset: id, p_note: null, p_lat: pos && pos.lat, p_lng: pos && pos.lng });
+        if (error) { await load(); draw(); throw new Error((ok ? ok + ' saved, then stopped: ' : '') + error.message); }
+        AR.ticked.delete(id); ok++;
+      }
+      toast(ok + ' asset(s) audited'); AR.wrong = []; await load(); draw();
+    } catch (e) { fail(e); }
+    btn.disabled = !AR.ticked.size; btn.textContent = AR.ticked.size ? `Save audit (${AR.ticked.size})` : 'Save audit';
+  };
 }
 
 /* ---------- Audit report: audited vs not audited, on screen + Excel ---------- */
@@ -1943,19 +2087,28 @@ function settingsCats(body, reload) {
   body.innerHTML = `<div class="card">${pageHead('Asset categories and items', `<button class="btn sec" id="itadd" style="margin:0">+ Add items</button>${addBtn('cgadd', '+ Add category')}`)}
     <p class="mute" style="margin-top:0">Each item belongs to one category (for example Furniture: Chair, Table). Deactivated items stay on old assets but cannot be picked for new ones.</p>
     <div class="tw"><table><thead><tr><th>Category</th><th>Items</th><th></th></tr></thead><tbody>${S.allCats.map(c => `<tr class="${c.active ? '' : 'off'}"><td>${esc(c.name)}${c.active ? '' : ' <span class="badge damaged">Deactivated</span>'}</td>
-      <td>${S.allItems.filter(i => i.category_id === c.id).sort(natSort).map(i => `<span class="badge ${i.active ? 'working' : 'damaged'}" style="margin:2px">${esc(i.name)} <a href="#" data-it="${i.id}:${i.active ? 0 : 1}" style="color:inherit" title="${i.active ? 'Deactivate' : 'Reactivate'}">${i.active ? 'x' : 'undo'}</a></span>`).join('') || '<span class="mute">No items</span>'}</td>
-      <td class="num"><button class="btn sec sm" data-tg="${c.id}:${c.active ? 0 : 1}">${c.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('') || '<tr><td colspan="3" class="mute">No categories yet.</td></tr>'}</tbody></table></div></div>`;
+      <td>${S.allItems.filter(i => i.category_id === c.id).sort(natSort).map(i => `<span class="badge ${i.active ? 'working' : 'damaged'}" style="margin:2px">${esc(i.name)}${i.movable === false ? ' (fixed)' : ''} <a href="#" data-ie="${i.id}" style="color:inherit" title="Edit">edit</a> <a href="#" data-it="${i.id}:${i.active ? 0 : 1}" style="color:inherit" title="${i.active ? 'Deactivate' : 'Reactivate'}">${i.active ? 'x' : 'undo'}</a></span>`).join('') || '<span class="mute">No items</span>'}</td>
+      <td class="num"><button class="btn sec sm" data-ce="${c.id}">Edit</button> <button class="btn sec sm" data-tg="${c.id}:${c.active ? 0 : 1}">${c.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('') || '<tr><td colspan="3" class="mute">No categories yet.</td></tr>'}</tbody></table></div></div>`;
   $('#cgadd').onclick = () => modal({ title: 'Add category', after: reload, body: '<label>Category name *</label><input id="mcn2" placeholder="e.g. Furniture">',
     onSave: async () => { if (!mval('mcn2')) throw new Error('Type a name'); const { error } = await sb.from('asset_categories').insert({ name: mval('mcn2'), sort: S.allCats.length + 1 }); if (error) throw error; toast('Added'); } });
   $('#itadd').onclick = () => modal({ title: 'Add items', after: reload, save: 'Add items',
-    body: `<label>Category</label><select id="mic">${S.cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><label>Item names (commas or new lines)</label><textarea id="min" placeholder="Chair, Table, Sofa"></textarea>`,
+    body: `<label>Category</label><select id="mic">${S.cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select><label>Class</label><select id="mim"><option value="1">Movable (can be moved between rooms)</option><option value="0">Non-movable (fixed, for example a split AC)</option></select><label>Item names (commas or new lines)</label><textarea id="min" placeholder="Chair, Table, Sofa"></textarea>`,
     onSave: async () => {
       const names = splitNames($('#min').value);
       if (!$('#mic').value || !names.length) throw new Error('Choose a category and type item names');
-      const { error } = await sb.from('asset_items').upsert(names.map(n => ({ category_id: $('#mic').value, name: n })), { onConflict: 'category_id,name', ignoreDuplicates: true });
+      const { error } = await sb.from('asset_items').upsert(names.map(n => ({ category_id: $('#mic').value, name: n, movable: $('#mim').value === '1' })), { onConflict: 'category_id,name', ignoreDuplicates: true });
       if (error) throw error; toast(names.length + ' item(s) added');
     } });
   body.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { const [id, on] = b.dataset.tg.split(':'); setActive('asset_categories', id, on === '1', reload, 'this category').catch(fail); });
+  body.querySelectorAll('[data-ce]').forEach(b => b.onclick = () => { const c = S.allCats.find(x => x.id === b.dataset.ce); modal({ title: 'Edit category', after: async () => { S.types = null; await reload(); }, body: `<label>Category name *</label><input id="mce" value="${esc(c.name)}"><p class="mute">Renaming also updates the category shown on existing assets.</p>`,
+    onSave: async () => { const n = mval('mce'); if (!n) throw new Error('Type a name'); if (n !== c.name) { const { error } = await sb.rpc('rename_category', { p_cat: c.id, p_name: n }); if (error) throw error; } toast('Saved'); } }); });
+  body.querySelectorAll('a[data-ie]').forEach(l => l.onclick = e => { e.preventDefault(); const i = S.allItems.find(x => x.id === l.dataset.ie); modal({ title: 'Edit item', after: async () => { S.types = null; await reload(); },
+    body: `<label>Item name *</label><input id="mie" value="${esc(i.name)}"><label>Category</label><select id="mic2">${S.allCats.map(c => `<option value="${c.id}" ${c.id === i.category_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><label>Class</label><select id="mim2"><option value="1" ${i.movable !== false ? 'selected' : ''}>Movable</option><option value="0" ${i.movable === false ? 'selected' : ''}>Non-movable (fixed)</option></select><p class="mute">Renaming also updates the item name on existing assets. A change of category applies to new assets only.</p>`,
+    onSave: async () => {
+      const n = mval('mie'); if (!n) throw new Error('Type a name');
+      if (n !== i.name) { const { error } = await sb.rpc('rename_item', { p_item: i.id, p_name: n }); if (error) throw error; }
+      const { error: e2 } = await sb.from('asset_items').update({ category_id: $('#mic2').value, movable: $('#mim2').value === '1' }).eq('id', i.id); if (e2) throw e2; toast('Saved');
+    } }); });
   body.querySelectorAll('a[data-it]').forEach(a => a.onclick = e => { e.preventDefault(); const [id, on] = a.dataset.it.split(':'); setActive('asset_items', id, on === '1', reload, 'this item').catch(fail); });
 }
 
@@ -1975,7 +2128,7 @@ async function settingsUsers(body, reload) {
     ${data.map(u => `<tr class="${u.blocked ? 'off' : ''}"><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td>
       <td><select data-u="${u.id}" ${u.id === S.profile.id ? 'disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select></td>
       <td>${u.blocked ? '<span class="badge damaged">Blocked</span>' : u.role === 'pending' ? '<span class="badge repairable">Waiting</span>' : '<span class="badge working">Active</span>'}</td>
-      <td class="num">${u.id === S.profile.id ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-pw="${u.id}">Set password</button> <button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button>`}</td></tr>`).join('')}
+      <td class="num">${u.id === S.profile.id ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-en="${u.id}">Edit name</button> <button class="btn sec sm" data-pw="${u.id}">Set password</button> <button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button>`}</td></tr>`).join('')}
     </tbody></table></div></div>`;
   $('#uadd').onclick = () => modal({
     title: 'Add user', save: 'Create user', after: reload,
@@ -1998,6 +2151,8 @@ async function settingsUsers(body, reload) {
     const { error: er } = await sb.from('profiles').update({ blocked: on === '1' }).eq('id', id);
     if (er) fail(er); else { toast(on === '1' ? 'User blocked' : 'User unblocked'); reload(); }
   });
+  body.querySelectorAll('[data-en]').forEach(b => b.onclick = () => { const u = data.find(x => x.id === b.dataset.en); modal({ title: 'Edit name', after: reload, body: `<label>Full name</label><input id="men" value="${esc(u.full_name)}"><p class="mute">${esc(u.email)}</p>`,
+    onSave: async () => { const n = mval('men'); if (!n) throw new Error('Type a name'); const { error: er } = await sb.from('profiles').update({ full_name: n }).eq('id', u.id); if (er) throw er; toast('Saved'); } }); });
   body.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => modal({
     title: 'Set password', save: 'Change password',
     body: '<label>New temporary password (min 8 characters)</label><input id="mpw" type="text" autocomplete="off">',
