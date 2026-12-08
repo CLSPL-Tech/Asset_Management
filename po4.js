@@ -1,0 +1,241 @@
+/* Procurement system - part 4: Receive, Invoice and payment, Install, Discard, approval settings, Companies, data check, sign-ins.
+   Uses helpers from po3.js (rpc, wfList, wfBadge, flowRender, evRender, docPick, ...) and app.js. */
+
+/* ---------- Receive ---------- */
+const RC = { d: null, lines: [] };
+async function poReceipts() {
+  return wfList({ key: 'receipt', title: '4. Receive (goods received / work done)', hint: 'Record what actually arrived or was completed against an issued PO / WO. Accepted quantities feed the 3-way match and Install.', table: 'po_receipts',
+    open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/receipt/', newBtn: '+ New receipt', empty: 'No receipts yet.',
+    cols: [['GRN', r => `<b>${esc(r.grn_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Date', r => poDate(r.received_date), 'nw'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
+    onNew: () => docPick('Receive against which order?', async id => { go('#/po/receipt/' + await rpc('receipt_create', { p_doc: id })); }) });
+}
+async function poReceipt(id) {
+  await poLoad();
+  const [a, b] = await Promise.all([sb.from('po_receipts').select('*').eq('id', id).maybeSingle(), sb.from('po_receipt_lines').select('*').eq('receipt_id', id).order('item_name')]);
+  if (a.error) throw a.error; if (b.error) throw b.error;
+  const d = a.data; if (!d) { view.innerHTML = '<div class="card">Receipt not found.</div>'; return; }
+  RC.d = d; RC.lines = (b.data || []).map(x => ({ ...x }));
+  const edit = d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId), reload = () => poReceipt(id).catch(fail);
+  view.innerHTML = `<p class="crumbs"><a id="rcr">Receipts</a> / ${esc(d.grn_no)}</p>${pageHead(`${esc(d.grn_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="rsave">Save</button><button class="btn" id="rsub">Submit for approval</button>' : '')}
+    ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved']], d.status)}
+    <div class="pdgrid"><div>
+      <div class="card"><div class="kv2"><div><label>Against order</label><div class="ro"><a href="#/po/docs">${esc(d.base_no)}</a></div></div>
+        <div><label>Received on</label>${edit ? `<input id="rdate" type="date" value="${esc(d.received_date)}">` : `<div class="ro">${esc(poDate(d.received_date))}</div>`}</div>
+        <div class="wide2"><label>Note</label>${edit ? `<textarea id="rnote" rows="2">${esc(d.note)}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
+      <div class="card"><h3 style="margin-top:0">Items</h3><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">Ordered</th><th class="num">Received</th><th class="num">Accepted</th><th>Note</th></tr></thead><tbody id="rlines">
+        ${RC.lines.map((l, i) => edit ? `<tr data-i="${i}"><td><b>${esc(l.item_name)}</b></td><td>${esc(l.unit)}</td><td class="num">${esc(numv(l.qty_ordered))}</td><td><input data-f="qty_received" type="number" min="0" step="any" value="${esc(l.qty_received)}" style="width:90px"></td><td><input data-f="qty_accepted" type="number" min="0" step="any" value="${esc(l.qty_accepted)}" style="width:90px"></td><td><input data-f="note" value="${esc(l.note)}"></td></tr>`
+          : `<tr><td><b>${esc(l.item_name)}</b></td><td>${esc(l.unit)}</td><td class="num">${esc(numv(l.qty_ordered))}</td><td class="num">${esc(numv(l.qty_received))}</td><td class="num">${esc(numv(l.qty_accepted))}</td><td>${esc(l.note)}</td></tr>`).join('')}</tbody></table></div>
+        ${edit ? '<p class="mute">Accepted cannot be more than received, and the total accepted over all receipts cannot go above the ordered quantity. Tip: <a id="rall">fill all as fully received</a>.</p>' : ''}</div>
+    </div><div>${sideBoxes}</div></div>`;
+  $('#rcr').onclick = () => go('#/po/receipts');
+  if (edit) {
+    view.oninput = e => { const tr = e.target.closest('#rlines tr[data-i]'); if (tr && e.target.dataset.f) RC.lines[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; };
+    const ra = $('#rall'); if (ra) ra.onclick = () => { RC.lines.forEach((l, i) => { l.qty_received = l.qty_accepted = numv(l.qty_ordered); const tr = document.querySelector(`#rlines tr[data-i="${i}"]`); tr.querySelector('[data-f=qty_received]').value = l.qty_received; tr.querySelector('[data-f=qty_accepted]').value = l.qty_accepted; }); };
+    const save = () => rpc('receipt_save', { p_id: d.id, p_head: { received_date: mval('rdate'), note: mval('rnote') }, p_lines: RC.lines.map(l => ({ id: l.id, qty_received: numv(l.qty_received), qty_accepted: numv(l.qty_accepted), note: l.note || '' })) });
+    on3('rsave', async () => { await save(); toast('Saved'); reload(); });
+    on3('rsub', async () => { await save(); toast(submitMsg(await rpc('receipt_submit', { p_id: d.id }))); reload(); });
+  }
+  flowRender('receipt', d.id, reload).catch(() => { }); evRender('receipt', d.id);
+}
+
+/* ---------- Invoice and payment ---------- */
+async function poInvoices() {
+  return wfList({ key: 'invoice', title: '5. Pay (invoices and payments)', hint: 'Book a supplier bill or an advance against an issued PO / WO. The 3-way match compares ordered, received and invoiced values; a mismatch is flagged to the approver, not blocked.', table: 'po_invoices',
+    open: ['draft', 'submitted', 'approved', 'part_paid'], statuses: ['draft', 'submitted', 'approved', 'part_paid', 'paid'], route: '#/po/invoice/', newBtn: '+ New invoice', empty: 'No invoices yet.',
+    cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'], ['Match', r => r.match_flag ? '<span class="badge po-void" title="3-way match mismatch">Mismatch</span>' : '', '', 1], ['Status', r => wfBadge(r.status), '', 1]],
+    onNew: () => docPick('Invoice against which order?', async id => { go('#/po/invoice/new-' + id); }) });
+}
+async function poInvoice(id) {
+  await poLoad();
+  const isNew = id.startsWith('new-'), docId = isNew ? id.slice(4) : null;
+  let d = null, pays = [];
+  if (!isNew) {
+    const [a, b] = await Promise.all([sb.from('po_invoices').select('*').eq('id', id).maybeSingle(), sb.from('po_payments').select('*').eq('invoice_id', id).order('at')]);
+    if (a.error) throw a.error; if (b.error) throw b.error;
+    d = a.data; pays = b.data || [];
+    if (!d) { view.innerHTML = '<div class="card">Invoice not found.</div>'; return; }
+  }
+  const doc = (await sb.from('po_doc_list').select('*').eq('id', isNew ? docId : d.document_id).maybeSingle()).data;
+  const base = isNew ? (doc && doc.base_no) : d.base_no;
+  const match = base ? await rpc('po_match', { p_base: base }) : null;
+  const edit = isNew || (d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId)), reload = () => poInvoice(id).catch(fail);
+  const paid = pays.reduce((s, p) => s + numv(p.amount), 0), bal = d ? numv(d.total) - paid : 0;
+  const matchCard = match ? `<div class="card"><h3 style="margin-top:0">3-way match</h3>
+    <div class="trow"><span>Order value (latest version)</span><b>${poMoney(match.ordered)}</b></div><div class="trow"><span>Received (approved, accepted)</span><b>${poMoney(match.received)}</b></div>
+    <div class="trow"><span>Invoiced (bills)</span><b>${poMoney(match.invoiced)}</b></div><div class="trow"><span>Advance booked</span><b>${poMoney(match.advance)}</b></div>
+    <div class="trow"><span>Paid so far</span><b>${poMoney(match.paid)}</b></div><div class="trow grand"><span>Balance to pay</span><b>${poMoney(match.balance_to_pay)}</b></div>
+    ${(match.flags || []).map(f => `<p class="err">${esc(f)}</p>`).join('') || '<p class="mute">No mismatch.</p>'}<p class="mute">Tolerance ${esc(match.tolerance_pct)}%.</p></div>` : '';
+  const acts = [];
+  if (edit) acts.push(`<button class="btn sec" id="isave">Save</button>${isNew ? '' : '<button class="btn" id="isub">Submit for approval</button>'}`);
+  if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push('<button class="btn" id="ipay">Record payment</button>');
+  view.innerHTML = `<p class="crumbs"><a id="icr">Invoices</a> / ${isNew ? 'New' : esc(d.inv_no)}</p>${pageHead(isNew ? 'New invoice' : `${esc(d.inv_no)} ${wfBadge(d.status)}`, acts.join(''))}
+    ${isNew ? '' : wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved'], ['part_paid', 'Part paid'], ['paid', 'Paid']], d.status)}
+    ${!isNew && d.match_flag ? `<p class="err">3-way match flagged at submit: ${esc(d.match_flag)}</p>` : ''}
+    <div class="pdgrid"><div>
+      <div class="card"><div class="kv2"><div><label>Order</label><div class="ro"><b>${esc(base)}</b> ${doc ? esc(doc.doc_type) : ''}</div></div><div><label>Vendor</label><div class="ro">${esc(doc ? doc.vendor_name : '')}</div></div>
+        <div><label>Kind</label>${edit ? `<select id="ikind"><option value="bill" ${d && d.kind === 'bill' || isNew ? 'selected' : ''}>Bill (against receipt)</option><option value="advance" ${d && d.kind === 'advance' ? 'selected' : ''}>Advance</option></select>` : `<div class="ro">${d.kind === 'advance' ? 'Advance' : 'Bill'}</div>`}</div>
+        <div><label>Invoice number</label>${edit ? `<input id="ino" value="${esc(d ? d.inv_no : '')}">` : `<div class="ro">${esc(d.inv_no)}</div>`}</div>
+        <div><label>Invoice date</label>${edit ? `<input id="idt" type="date" value="${esc(d ? d.inv_date : new Date().toISOString().slice(0, 10))}">` : `<div class="ro">${esc(poDate(d.inv_date))}</div>`}</div>
+        <div><label>Taxable amount</label>${edit ? `<input id="itx" type="number" min="0" step="any" value="${esc(d ? d.taxable : '')}">` : `<div class="ro">${poMoney(d.taxable)}</div>`}</div>
+        <div><label>GST amount</label>${edit ? `<input id="igs" type="number" min="0" step="any" value="${esc(d ? d.gst : '')}">` : `<div class="ro">${poMoney(d.gst)}</div>`}</div>
+        <div class="wide2"><label>Note</label>${edit ? `<textarea id="inote" rows="2">${esc(d ? d.note : '')}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div>
+        ${isNew ? '' : `<div class="trow grand"><span>Invoice total</span><b>${poMoney(d.total)}</b></div>`}</div>
+      ${isNew ? '' : `<div class="card"><h3 style="margin-top:0">Payments</h3>${pays.length ? `<div class="tw"><table><thead><tr><th>Date</th><th class="num">Amount</th><th>Reference</th><th>By</th></tr></thead><tbody>${pays.map(p => `<tr><td>${esc(poDate(p.paid_on))}</td><td class="num">${poMoney(p.amount)}</td><td>${esc(p.ref)}</td><td>${esc(p.by_name)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No payment yet.</p>'}
+        <div class="trow grand"><span>Balance</span><b>${poMoney(bal)}</b></div></div>`}
+    </div><div>${matchCard}${isNew ? '' : sideBoxes}</div></div>`;
+  $('#icr').onclick = () => go('#/po/invoices');
+  const head = () => ({ kind: mval('ikind'), inv_no: mval('ino'), inv_date: mval('idt'), taxable: numv(mval('itx')), gst: numv(mval('igs')), note: mval('inote') });
+  on3('isave', async () => { const nid = await rpc('invoice_save', { p_id: isNew ? null : d.id, p_doc: isNew ? docId : d.document_id, p_head: head() }); toast('Saved'); if (isNew) go('#/po/invoice/' + nid); else reload(); });
+  on3('isub', async () => { await rpc('invoice_save', { p_id: d.id, p_doc: d.document_id, p_head: head() }); toast(submitMsg(await rpc('invoice_submit', { p_id: d.id }))); reload(); });
+  on3('ipay', async () => modal({ title: 'Record payment', body: `<p class="mute">Balance: ${poMoney(bal)}</p><label>Amount</label><input id="pam" type="number" min="0" step="any" value="${bal > 0 ? bal.toFixed(2) : ''}"><label>Date</label><input id="pdt" type="date" value="${new Date().toISOString().slice(0, 10)}"><label>Reference (UTR / cheque no)</label><input id="pref">`, save: 'Record',
+    onSave: async () => { await rpc('invoice_pay', { p_id: d.id, p_amount: numv(mval('pam')), p_date: mval('pdt') || null, p_ref: mval('pref') }); }, after: () => { toast('Payment recorded'); reload(); } }));
+  if (!isNew) { flowRender('invoice', d.id, reload).catch(() => { }); evRender('invoice', d.id); }
+}
+
+/* ---------- Install ---------- */
+const IS = { d: null, lines: [] };
+async function poInstalls() {
+  return wfList({ key: 'install', title: '6. Install (received items become assets)', hint: 'Approved receipts can be installed into a room or the store. On approval the assets are created with tags, ready for QR labels.', table: 'po_installs',
+    open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/install/', newBtn: poCan('procurement', 'admin') ? '+ New install' : '', empty: 'No installs yet.',
+    cols: [['Number', r => `<b>${esc(r.install_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Property', r => propName(r.property_id)], ['Where', r => r.to_store ? 'Store' : (S.allRooms.find(x => x.id === r.room_id) || {}).name || '-'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
+    onNew: () => docPick('Install items from which order?', async id => { go('#/po/install/' + await rpc('install_create', { p_doc: id })); }) });
+}
+async function poInstall(id) {
+  await poLoad();
+  const [a, b, c] = await Promise.all([sb.from('po_installs').select('*').eq('id', id).maybeSingle(), sb.from('po_install_lines').select('*').eq('install_id', id).order('item_name'), sb.from('po_install_assets').select('asset_id').eq('install_id', id)]);
+  if (a.error) throw a.error; if (b.error) throw b.error;
+  const d = a.data; if (!d) { view.innerHTML = '<div class="card">Install not found.</div>'; return; }
+  IS.d = d; IS.lines = (b.data || []).map(x => ({ ...x }));
+  const edit = d.status === 'draft' && poCan('procurement', 'admin'), reload = () => poInstall(id).catch(fail), made = (c.data || []).length;
+  const roomsFor = p => S.rooms.filter(r => r.property_id === p).sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }));
+  view.innerHTML = `<p class="crumbs"><a id="scr">Installs</a> / ${esc(d.install_no)}</p>${pageHead(`${esc(d.install_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="ssave">Save</button><button class="btn" id="ssub">Submit for approval</button>' : '')}
+    ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Installed']], d.status)}
+    <div class="pdgrid"><div>
+      <div class="card"><div class="kv2"><div><label>Order</label><div class="ro">${esc(d.base_no)}</div></div>
+        <div><label>Property</label>${edit ? `<select id="sprop"><option value="">Choose property</option>${S.props.map(p => `<option value="${p.id}" ${p.id === d.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.property_id))}</div>`}</div>
+        <div><label>Room</label>${edit ? '<select id="sroom"></select>' : `<div class="ro">${d.to_store ? 'Store' : esc((S.allRooms.find(x => x.id === d.room_id) || {}).name || '-')}</div>`}</div>
+        ${edit ? '<div><label class="chk"><input type="checkbox" id="sstore"> Put in the store (no room yet)</label></div>' : ''}
+        <div class="wide2"><label>Note</label>${edit ? `<textarea id="snote" rows="2">${esc(d.note)}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
+      <div class="card"><h3 style="margin-top:0">Items to install</h3><div class="tw"><table><thead><tr><th>Item</th><th>Asset type</th><th>Description</th><th class="num">Cost each</th><th class="num">Quantity</th></tr></thead><tbody id="slines">
+        ${IS.lines.map((l, i) => edit ? `<tr data-i="${i}"><td><b>${esc(l.item_name)}</b></td><td><input data-f="item_type" value="${esc(l.item_type)}"></td><td><input data-f="description" value="${esc(l.description)}"></td><td class="num">${poMoney(l.unit_cost)}</td><td><input data-f="qty" type="number" min="0" max="500" step="1" value="${esc(l.qty)}" style="width:80px"></td></tr>`
+          : `<tr><td><b>${esc(l.item_name)}</b></td><td>${esc(l.item_type)}</td><td>${esc(l.description)}</td><td class="num">${poMoney(l.unit_cost)}</td><td class="num">${esc(l.qty)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="mute">${edit ? 'Each unit becomes one asset. Asset type should match a name in the Asset Manager item list so the category is picked up. At most 500 per line at a time.' : d.status === 'approved' ? `${made} assets were created. <a href="#/assets">Open the Asset Manager</a> to print labels.` : ''}</p></div>
+    </div><div>${sideBoxes}</div></div>`;
+  $('#scr').onclick = () => go('#/po/installs');
+  if (edit) {
+    const fillRooms = () => { const p = $('#sprop').value; $('#sroom').innerHTML = '<option value="">Choose room</option>' + (p ? roomsFor(p) : []).map(r => `<option value="${r.id}" ${r.id === d.room_id ? 'selected' : ''}>${esc(r.name)}</option>`).join(''); $('#sroom').disabled = $('#sstore').checked; };
+    $('#sstore').checked = !!d.to_store; $('#sprop').onchange = () => { d.room_id = null; fillRooms(); }; $('#sstore').onchange = fillRooms; fillRooms();
+    view.oninput = e => { const tr = e.target.closest('#slines tr[data-i]'); if (tr && e.target.dataset.f) IS.lines[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; };
+    const save = () => rpc('install_save', { p_id: d.id, p_head: { property_id: mval('sprop') || null, room_id: $('#sstore').checked ? null : (mval('sroom') || null), to_store: $('#sstore').checked, note: mval('snote') }, p_lines: IS.lines.map(l => ({ id: l.id, qty: Math.floor(numv(l.qty)), item_type: l.item_type, description: l.description || '' })) });
+    on3('ssave', async () => { await save(); toast('Saved'); reload(); });
+    on3('ssub', async () => { await save(); toast(submitMsg(await rpc('install_submit', { p_id: d.id }))); reload(); });
+  }
+  flowRender('install', d.id, reload).catch(() => { }); evRender('install', d.id);
+}
+
+/* ---------- Discard ---------- */
+const DIS_METHOD = { scrap: 'Scrap', sold: 'Sold', donated: 'Donated', lost: 'Lost', beyond_repair: 'Beyond repair' };
+async function poDiscards() {
+  return wfList({ key: 'discard', title: '8. Discard (write-off)', hint: 'Take an asset out of service with a reason and approval. The asset is deactivated with its full history kept, never deleted.', table: 'po_discards', select: '*, assets(tag_no,item_type,property_id)',
+    open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/discard/', newBtn: '+ New discard', empty: 'No discards yet.',
+    cols: [['Number', r => `<b>${esc(r.discard_no)}</b>`, 'nw', 1], ['Asset', r => r.assets ? `${tagOf(r.assets)} ${r.assets.item_type}` : '-'], ['Property', r => r.assets ? propName(r.assets.property_id) : ''], ['Method', r => DIS_METHOD[r.method] || r.method], ['Recovery', r => poMoney0(r.recovery_value), 'num'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
+    onNew: () => modal({ title: 'New discard', body: `<label>Asset tag number</label><input id="dtag" inputmode="numeric" placeholder="e.g. 1234 or AST-01234"><label>Method</label><select id="dmeth">${Object.entries(DIS_METHOD).map(e => `<option value="${e[0]}">${e[1]}</option>`).join('')}</select>
+      <label>Reason (required)</label><textarea id="drsn" rows="2"></textarea><label>Recovery value (sale or scrap proceeds)</label><input id="drec" type="number" min="0" step="any" value="0"><label>Note</label><input id="dnote">`, save: 'Create draft',
+      onSave: async () => {
+        const n = (mval('dtag').match(/(\d+)\s*$/) || [])[1]; if (!n) throw new Error('Enter the asset tag number.');
+        const { data, error } = await sb.from('assets').select('id,tag_no,item_type').eq('tag_no', Number(n)).maybeSingle(); if (error) throw error; if (!data) throw new Error('No asset with that tag.');
+        go('#/po/discard/' + await rpc('discard_create', { p_asset: data.id, p_method: mval('dmeth'), p_reason: mval('drsn'), p_recovery: numv(mval('drec')), p_note: mval('dnote') }));
+      } }) });
+}
+async function poDiscard(id) {
+  await poLoad();
+  const { data: d, error } = await sb.from('po_discards').select('*, assets(tag_no,item_type,property_id,room_id,purchase_cost,active)').eq('id', id).maybeSingle();
+  if (error) throw error; if (!d) { view.innerHTML = '<div class="card">Discard not found.</div>'; return; }
+  const edit = d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId), reload = () => poDiscard(id).catch(fail), a = d.assets || {};
+  view.innerHTML = `<p class="crumbs"><a id="dcr">Discards</a> / ${esc(d.discard_no)}</p>${pageHead(`${esc(d.discard_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="dsave">Save</button><button class="btn" id="dsub">Submit for approval</button>' : '')}
+    ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Discarded']], d.status)}
+    <div class="pdgrid"><div><div class="card"><div class="kv2"><div><label>Asset</label><div class="ro"><b>${a.tag_no ? tagOf(a) : ''}</b> ${esc(a.item_type)}</div></div><div><label>Property</label><div class="ro">${esc(propName(a.property_id))}</div></div>
+      <div><label>Purchase cost</label><div class="ro">${poMoney(a.purchase_cost)}</div></div>
+      <div><label>Method</label>${edit ? `<select id="dmeth">${Object.entries(DIS_METHOD).map(e => `<option value="${e[0]}" ${e[0] === d.method ? 'selected' : ''}>${e[1]}</option>`).join('')}</select>` : `<div class="ro">${esc(DIS_METHOD[d.method] || d.method)}</div>`}</div>
+      <div><label>Recovery value</label>${edit ? `<input id="drec" type="number" min="0" step="any" value="${esc(d.recovery_value)}">` : `<div class="ro">${poMoney(d.recovery_value)}</div>`}</div>
+      <div class="wide2"><label>Reason</label>${edit ? `<textarea id="drsn" rows="2">${esc(d.reason)}</textarea>` : `<div class="ro">${esc(d.reason)}</div>`}</div>
+      <div class="wide2"><label>Note</label>${edit ? `<input id="dnote" value="${esc(d.note)}">` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div>
+      ${d.status === 'approved' ? '<p class="mute">The asset is deactivated. Its history stays in the Asset Manager.</p>' : ''}</div></div><div>${sideBoxes}</div></div>`;
+  $('#dcr').onclick = () => go('#/po/discards');
+  const save = () => rpc('discard_save', { p_id: d.id, p_method: mval('dmeth'), p_reason: mval('drsn'), p_recovery: numv(mval('drec')), p_note: mval('dnote') });
+  on3('dsave', async () => { await save(); toast('Saved'); reload(); });
+  on3('dsub', async () => { await save(); toast(submitMsg(await rpc('discard_submit', { p_id: d.id }))); reload(); });
+  flowRender('discard', d.id, reload).catch(() => { }); evRender('discard', d.id);
+}
+
+/* ---------- Approval settings (admin) ---------- */
+const AF = { step: 'po', proj: '', rules: [] };
+async function poFlowSettings() {
+  await poLoad();
+  const [st, rl, pe] = await Promise.all([sb.from('po_flow_steps').select('*').order('sort'), sb.from('po_flow_rules').select('*'), rpc('po_people')]);
+  if (st.error) throw st.error; if (rl.error) throw rl.error;
+  const steps = st.data, rules = rl.data || [], people = pe || [], pname = id => (people.find(p => p.id === id) || { name: '?' }).name;
+  const load = () => { AF.rules = rules.filter(r => r.step === AF.step && (r.project_id || '') === AF.proj).map(r => ({ level: r.level, user_id: r.user_id, min_amount: numv(r.min_amount), mode: r.mode })); };
+  load();
+  const summary = s => { const all = rules.filter(r => r.step === s && !r.project_id), ov = new Set(rules.filter(r => r.step === s && r.project_id).map(r => r.project_id));
+    const lv = [...new Set(all.map(r => r.level))].sort(); return `${lv.length ? lv.map(l => 'L' + l + ': ' + all.filter(r => r.level === l).map(r => pname(r.user_id)).join(' / ')).join('  >  ') : '<span class="mute">nobody set</span>'}${ov.size ? ` <small class="mute">+ ${ov.size} property override${ov.size > 1 ? 's' : ''}</small>` : ''}`; };
+  const edRows = () => AF.rules.map((r, i) => `<tr data-i="${i}"><td><select data-f="level">${[1, 2, 3, 4, 5].map(n => `<option value="${n}" ${n === r.level ? 'selected' : ''}>Level ${n}</option>`).join('')}</select></td>
+    <td><select data-f="user_id">${people.map(p => `<option value="${p.id}" ${p.id === r.user_id ? 'selected' : ''}>${esc(p.name)} (${esc(p.po_role)})</option>`).join('')}</select></td>
+    <td><input data-f="min_amount" type="number" min="0" step="any" value="${esc(r.min_amount)}" style="width:120px"></td>
+    <td><select data-f="mode"><option value="any" ${r.mode === 'any' ? 'selected' : ''}>Any one</option><option value="all" ${r.mode === 'all' ? 'selected' : ''}>Everyone at this level</option></select></td><td><button class="btn sec sm" data-del="${i}">&times;</button></td></tr>`).join('') || '<tr><td colspan="5" class="mute">No approver set here.</td></tr>';
+  view.innerHTML = `${pageHead('Approval settings')}
+    <p class="mute">After each step an approval can be required. Levels go in order (Level 1, then 2, and so on). A level applies only when the amount reaches its minimum. A property can have its own approvers; if it has none, the "All properties" set is used. The person who submits is never their own approver. An ultimate approver can approve anything in one go.</p>
+    <div class="card"><h3 style="margin-top:0">Steps</h3><div class="tw"><table><thead><tr><th>Step</th><th>Approval required</th><th>Default approvers (all properties)</th></tr></thead><tbody>
+      ${steps.map(s => `<tr><td><b>${esc(s.label)}</b></td><td><label class="chk"><input type="checkbox" data-en="${s.step}" ${s.enabled ? 'checked' : ''}> ${s.enabled ? 'On' : 'Off (auto-approved)'}</label></td><td>${summary(s.step)}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card"><h3 style="margin-top:0">Approvers for a step</h3><div class="filters"><select id="afs">${steps.map(s => `<option value="${s.step}" ${s.step === AF.step ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
+      <select id="afp"><option value="">All properties (default)</option>${PO.projects.filter(p => p.active).map(p => `<option value="${p.id}" ${p.id === AF.proj ? 'selected' : ''}>${esc(p.name)} only</option>`).join('')}</select></div>
+      <div class="tw"><table><thead><tr><th>Level</th><th>Approver</th><th>From amount (Rs)</th><th>Rule</th><th></th></tr></thead><tbody id="afr">${edRows()}</tbody></table></div>
+      <div class="pa" style="margin-top:8px"><button class="btn sec sm" id="afadd">+ Add approver</button><button class="btn" id="afsave">Save these approvers</button></div>
+      <p class="mute">Saving with no rows clears this set (for a property, it goes back to using the default).</p></div>
+    <div class="card"><h3 style="margin-top:0">Ultimate approvers</h3><p class="mute">These people can approve any request, in any property and at any step.</p>
+      ${people.map(p => `<label class="chk" style="display:block;margin:4px 0"><input type="checkbox" data-ul="${p.id}" ${p.ultimate ? 'checked' : ''}> ${esc(p.name)} <small class="mute">${esc(p.email)} - ${esc(p.po_role)}</small></label>`).join('')}</div>`;
+  view.onchange = async e => {
+    try {
+      if (e.target.dataset.en) { await rpc('po_flow_enable', { p_step: e.target.dataset.en, p_on: e.target.checked }); toast('Saved'); poFlowSettings().catch(fail); }
+      else if (e.target.dataset.ul) { await rpc('po_ultimate_set', { p_user: e.target.dataset.ul, p_on: e.target.checked }); toast('Saved'); }
+      else if (e.target.id === 'afs' || e.target.id === 'afp') { AF.step = $('#afs').value; AF.proj = $('#afp').value; load(); $('#afr').innerHTML = edRows(); }
+      else if (e.target.dataset.f) { const tr = e.target.closest('tr[data-i]'); AF.rules[Number(tr.dataset.i)][e.target.dataset.f] = ['level', 'min_amount'].includes(e.target.dataset.f) ? numv(e.target.value) : e.target.value; }
+    } catch (er) { fail(er); poFlowSettings().catch(fail); }
+  };
+  $('#afr').onclick = e => { const b = e.target.closest('[data-del]'); if (b) { AF.rules.splice(Number(b.dataset.del), 1); $('#afr').innerHTML = edRows(); } };
+  on3('afadd', async () => { AF.rules.push({ level: AF.rules.length ? Math.max(...AF.rules.map(r => r.level)) : 1, user_id: people[0] && people[0].id, min_amount: 0, mode: 'any' }); $('#afr').innerHTML = edRows(); });
+  on3('afsave', async () => { await rpc('po_flow_save', { p_step: AF.step, p_project: AF.proj || null, p_rules: AF.rules }); toast('Approvers saved'); poFlowSettings().catch(fail); });
+}
+
+/* ---------- Companies master ---------- */
+async function poCompanies() {
+  await poLoad();
+  const { data, error } = await sb.from('po_companies').select('*').order('name'); if (error) throw error;
+  const canEdit = poCan('procurement', 'admin');
+  view.innerHTML = `${pageHead('Companies', canEdit ? '<button class="btn" id="cnew">+ New company</button>' : '')}<p class="mute">The billing company printed on a PO / WO (name, GSTIN, PAN, address). Each property points to one company.</p>
+    <div class="tw"><table><thead><tr><th>Name</th><th>Branch</th><th>State</th><th>GSTIN</th><th>PAN</th><th>Active</th></tr></thead><tbody>${(data || []).map(c => `<tr class="clk ${c.active ? '' : 'off'}" data-id="${c.id}"><td><b>${esc(c.name)}</b></td><td>${esc(c.branch)}</td><td>${esc(c.state)}</td><td>${esc(c.gstin)}</td><td>${esc(c.pan)}</td><td>${c.active ? 'Yes' : 'No'}</td></tr>`).join('') || '<tr><td colspan="6" class="mute">None yet.</td></tr>'}</tbody></table></div>`;
+  const form = c => modal({ title: c ? 'Edit company' : 'New company', body: `<label>Company name *</label><input id="cn" value="${esc(c && c.name)}"><label>Branch</label><input id="cb" value="${esc(c && c.branch)}"><label>State</label><input id="cs" value="${esc(c && c.state)}">
+    <label>GSTIN</label><input id="cg" value="${esc(c && c.gstin)}"><label>PAN</label><input id="cp" value="${esc(c && c.pan)}"><label>Address</label><textarea id="ca" rows="3">${esc(c && c.address)}</textarea>
+    ${c ? `<label class="chk"><input type="checkbox" id="cact" ${c.active ? 'checked' : ''}> Active</label>` : ''}`, save: 'Save',
+    onSave: async () => {
+      if (!mval('cn')) throw new Error('Enter the company name.');
+      const row = { name: mval('cn'), branch: mval('cb') || null, state: mval('cs') || null, gstin: mval('cg').toUpperCase() || null, pan: mval('cp').toUpperCase() || null, address: mval('ca') || null };
+      if (c) row.active = $('#cact').checked;
+      const r = c ? await sb.from('po_companies').update(row).eq('id', c.id) : await sb.from('po_companies').insert(row); if (r.error) throw r.error;
+    }, after: () => { toast('Saved'); poCompanies().catch(fail); } });
+  on3('cnew', async () => form(null));
+  view.onclick = e => { const tr = e.target.closest('tr.clk'); if (tr && canEdit) form((data || []).find(x => x.id === tr.dataset.id)); };
+}
+
+/* ---------- Data check and sign-ins ---------- */
+async function poDataCheck() {
+  const rows = await rpc('po_data_check');
+  const bad = rows.filter(r => r.count > 0).length;
+  view.innerHTML = `${pageHead('Data check')}<p class="mute">Read-only checks on the procurement data. ${bad ? `${bad} need attention.` : 'Everything looks clean.'}</p>
+    <div class="tw"><table><thead><tr><th>Check</th><th class="num">Found</th><th>Examples</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.check)}</td><td class="num">${r.count > 0 ? `<b class="err">${r.count}</b>` : '0'}</td><td>${esc(r.detail || '')}</td></tr>`).join('')}</tbody></table></div>`;
+}
+async function poSignIns() {
+  const rows = await rpc('po_sign_ins');
+  view.innerHTML = `${pageHead('Sign-ins')}<p class="mute">Last sign-in of each person with an account.</p>
+    <div class="tw"><table><thead><tr><th>Person</th><th>Email</th><th>PO / WO role</th><th>Last sign-in</th><th>Created</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.full_name)}</b></td><td>${esc(r.email)}</td><td>${esc(r.po_role || '-')}</td><td>${r.last_sign_in ? esc(fmtWhen(r.last_sign_in)) : 'never'}</td><td>${esc(fmtWhen(r.created))}</td></tr>`).join('')}</tbody></table></div>`;
+}

@@ -195,17 +195,43 @@ async function afterLogin() {
 
 function setNav(mod) {
   if (S.navMod === mod) return; S.navMod = mod;
-  $('#modname').textContent = mod === 'po' ? 'PO / WO' : mod === 'asset' ? 'Asset Manager' : '';
-  $('#nav').innerHTML = mod === 'po' ? PO_TABS(S.poRole).map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('')
-    : mod === 'asset' ? TABS[S.profile.role].map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('') : '';
+  $('#modname').textContent = mod === 'po' ? 'Procurement' : mod === 'asset' ? 'Asset Manager' : '';
+  const side = $('#side');
+  document.body.classList.toggle('hasside', mod === 'po');
+  if (mod === 'po') {
+    $('#nav').innerHTML = '';
+    side.innerHTML = PO_SIDE(S.poRole).map(([g, items]) => `<div class="sg">${esc(g)}</div>` + items.map(([k, t]) => `<a href="#/${k}" data-v="${k}">${esc(t)}<span class="sbd" data-b="${k}"></span></a>`).join('')).join('')
+      + (S.mods.asset ? '<div class="sg">Other</div><a href="#/' + TABS[S.profile.role][0][0] + '">Asset Manager</a>' : '') + (S.mods.asset ? '<a href="#/home">Home</a>' : '');
+    poSideCounts();
+  } else {
+    side.innerHTML = '';
+    $('#nav').innerHTML = mod === 'asset' ? TABS[S.profile.role].map(([k, t]) => `<button data-v="${k}">${t}</button>`).join('') : '';
+  }
+}
+async function poSideCounts() {
+  const c = await poHomeCounts(); if (c.err) return;
+  const set = (k, n) => { const el = document.querySelector(`.sbd[data-b="${k}"]`); if (el) el.textContent = n ? String(n) : ''; };
+  set('po/inbox', c.inbox); set('po/indents', c.indents); set('po/rfqs', c.rfqs); set('po/docs', c.orders); set('po/receipts', c.receipts); set('po/invoices', c.invoices); set('po/installs', c.installs); set('po/discards', c.discards);
 }
 function viewHome() {
   setNav('home');
-  const t = (href, title, text, extra) => `<a class="mtile" href="${href}"><h3>${title}</h3><p>${text}</p>${extra || ''}</a>`;
-  view.innerHTML = `<h2>Welcome, ${esc(S.profile.full_name || S.profile.email)}</h2><div class="mtiles">` +
-    (S.mods.po ? t('#/po/dash', 'PO / WO', 'Purchase orders, work orders, vendors, reports.', '<small id="pohc" class="mute"></small>') : '') +
-    (S.mods.asset ? t('#/' + TABS[S.profile.role][0][0], 'Asset Manager', 'Assets, QR codes, scanning and audits.') : '') + '</div>';
-  if (S.mods.po) poHomeCounts().then(c => { const el = $('#pohc'); if (el && !c.err) el.textContent = c.drafts + ' drafts, ' + c.approved + ' approved waiting to issue'; });
+  const t = (href, title, text, k) => `<a class="mtile" href="${href}"><h3>${title} <span class="sbd hb" data-h="${k || ''}"></span></h3><p>${text}</p></a>`;
+  const po = S.mods.po;
+  view.innerHTML = `<h2>Welcome, ${esc(S.profile.full_name || S.profile.email)}</h2>` +
+    (po ? `<h3 class="hsec">Procurement</h3><div class="mtiles">` +
+      t('#/po/inbox', 'My approvals', 'Requests waiting for your decision, and the ones you sent.', 'inbox') +
+      t('#/po/indents', '1. Indent', 'Ask for something to be bought or done.', 'indents') +
+      t('#/po/rfqs', '2. Source', 'Collect quotes, compare, award a vendor.', 'rfqs') +
+      t('#/po/docs', '3. Procure', 'Purchase orders and work orders, amendments, advance certificates.', 'orders') +
+      t('#/po/receipts', '4. Receive', 'Goods received or work done against an order.', 'receipts') +
+      t('#/po/invoices', '5. Pay', 'Invoices, 3-way match and payments.', 'invoices') +
+      t('#/po/installs', '6. Install', 'Turn received items into tagged assets.', 'installs') +
+      (S.mods.asset ? t('#/audit', '7. Audit', 'Room-by-room asset audit in the Asset Manager.') : '') +
+      t('#/po/discards', '8. Discard', 'Write off or dispose of an asset with approval.', 'discards') +
+      t('#/po/reports', 'Reports', 'Dashboards and exports.') +
+      (S.poRole !== 'user' ? t('#/po/masters', 'Masters', 'Projects, vendors, items, terms, companies.') : '') + '</div>' : '') +
+    (S.mods.asset ? `<h3 class="hsec">Asset Manager</h3><div class="mtiles">` + t('#/' + TABS[S.profile.role][0][0], 'Asset Manager', 'Assets, QR codes, scanning and audits.') + '</div>' : '');
+  if (po) poHomeCounts().then(c => { if (c.err) return; document.querySelectorAll('.hb').forEach(el => { const n = c[el.dataset.h]; el.textContent = n ? String(n) : ''; }); });
 }
 
 /* ---------- router ---------- */
@@ -223,8 +249,9 @@ async function route() {
   if (parts[1] === 'po') {
     if (!S.mods.po) return viewHome();
     setNav('po');
-    const sub = parts[2] || 'dash', navKey = 'po/' + (['doc', 'print', 'adv'].includes(sub) ? 'docs' : sub);
-    document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === navKey));
+    const sub = parts[2] || 'dash', navKey = 'po/' + (PO_NAVKEY[sub] || sub);
+    document.querySelectorAll('#side a').forEach(b => b.classList.toggle('on', b.dataset.v === navKey));
+    poSideCounts();
     try { await poRoute(parts.slice(2)); } catch (e) { fail(e); }
     return;
   }

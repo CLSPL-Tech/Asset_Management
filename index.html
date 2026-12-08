@@ -140,12 +140,30 @@
   .podoc .tag { display:inline-block; background:#111; color:#fff; padding:2px 8px; font-weight:700; } .podoc table.two td { width:50%; } .podoc .sig td { height:80px; text-align:center; vertical-align:top; }
   .podoc .wm { position:absolute; top:40%; left:0; right:0; text-align:center; font-size:34px; color:rgba(180,0,0,.18); transform:rotate(-20deg); pointer-events:none; font-weight:700; }
   .podoc.cert table.ctab td { border:0; padding:3px 4px; } .podoc.cert .desc { width:55%; } .podoc.cert .val { text-align:right; } .podoc.cert .dots { color:#999; overflow:hidden; } .cert .cline { border-top:2px solid #111; margin:8px 0; } .cert .chd { font-weight:700; text-align:center; } .cert .cbox { border:1px solid #444; min-height:60px; padding:6px; margin:8px 0; } .cert .sl { height:40px; border-bottom:1px solid #444; } .cert .sig td { height:auto; border:0; }
+  /* ---- v14: procurement sidebar, workflow badges ---- */
+  #side { display:none; }
+  body.hasside #side { display:block; position:fixed; top:62px; bottom:0; left:0; width:216px; overflow-y:auto; background:#FFFBF6; border-right:1px solid #E3D6C8; padding:10px 8px 20px; z-index:5; }
+  body.hasside main { margin-left:216px; max-width:none; } body.hasside main > * { max-width:1100px; }
+  #side .sg { font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:#8a7f6d; margin:14px 8px 4px; }
+  #side a { display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:6px; color:#111; text-decoration:none; font-size:14px; }
+  #side a:hover { background:#f1e7d8; } #side a.on { background:#B5532D; color:#fff; }
+  .sbd { font-size:11px; min-width:18px; text-align:center; background:#B5532D; color:#fff; border-radius:9px; padding:1px 6px; } .sbd:empty { display:none; } #side a.on .sbd { background:#fff; color:#B5532D; }
+  .hsec { margin:18px 0 0; color:#5a4f3a; }
+  .hb { display:inline-block; width:auto; margin-left:6px; vertical-align:middle; } nav:empty { display:none; }
+  @media(max-width:800px){ body.hasside #side { position:static; width:auto; display:flex; flex-wrap:nowrap; overflow-x:auto; gap:4px; padding:6px; border-right:0; border-bottom:1px solid #E3D6C8; } body.hasside main { margin-left:0; } #side .sg { display:none; } #side a { white-space:nowrap; } }
+  .badge.wf-draft { background:#eee7d8; color:#5a4f3a; } .badge.wf-submitted,.badge.wf-open,.badge.wf-sourcing,.badge.wf-pending { background:#dbe7f7; color:#1f4a8a; }
+  .badge.wf-approved,.badge.wf-awarded,.badge.wf-part_paid { background:#fde9c8; color:#8a5a00; } .badge.wf-ordered,.badge.wf-paid,.badge.wf-issued { background:#d9e8d6; color:#2a5d22; }
+  .badge.wf-cancelled,.badge.wf-rejected,.badge.wf-void { background:#f3c9c9; color:#8a1f1f; } .badge.po-submitted { background:#dbe7f7; color:#1f4a8a; }
+  table.cmp td.low { background:#e6f2e0; } table.cmp input.qin { width:100px; text-align:right; } table.cmp tr.tot td { border-top:2px solid #111; }
+  .card.flow.pending { border-left:4px solid #1f4a8a; } .card.flow.approved { border-left:4px solid #2a5d22; } .card.flow.rejected { border-left:4px solid #8a1f1f; }
+  @media print { #side { display:none !important; } body.hasside main { margin-left:0; } }
   @media print { .podoc { border:0; padding:0; max-width:none; } .mtiles { display:none; } }
 </style>
 </head>
 <body>
 <header><a class="brand" href="#/home" title="Home"><img src="logo.png" alt="Curated Living Solutions"><b id="modname">Asset Manager</b> <small id="who"></small></a><button class="btn sec" id="logout" style="display:none;margin:0">Sign out</button></header>
 <nav id="nav"></nav>
+<aside id="side"></aside>
 <main id="view"><p class="mute">Loading...</p></main>
 <div id="toast"></div>
 
@@ -156,6 +174,8 @@
 <script src="config.js"></script>
 <script src="po.js"></script>
 <script src="po2.js"></script>
+<script src="po3.js"></script>
+<script src="po4.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

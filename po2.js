@@ -1,22 +1,48 @@
 /* PO / WO module - part 2: router, advance certificate, reports, dashboard, masters (with import) and users. */
-const PO_TABS = r => [['po/dash', 'Dashboard'], ['po/docs', 'Documents'], ['po/reports', 'Reports'], ...(r !== 'user' ? [['po/masters', 'Masters']] : []), ...(r === 'admin' ? [['po/users', 'Users']] : [])];
+/* Left sidebar of the PO module: [key, label, roles allowed or null for all, group] */
+const PO_SIDE = r => {
+  const proc = r !== 'user', adm = r === 'admin';
+  const g = [
+    ['Overview', [['po/dash', 'Dashboard'], ['po/inbox', 'My approvals']]],
+    ['Workflow', [['po/indents', '1. Indent'], ['po/rfqs', '2. Source'], ['po/docs', '3. Procure (PO / WO)'], ['po/receipts', '4. Receive'], ['po/invoices', '5. Pay'], ['po/installs', '6. Install'],
+      ...(S.mods && S.mods.asset ? [['audit', '7. Audit (Asset Manager)']] : []), ['po/discards', '8. Discard']]],
+    ['Insight', [['po/reports', 'Reports']]],
+    ...(proc ? [['Setup', [['po/masters', 'Masters'], ['po/companies', 'Companies'], ...(adm ? [['po/flow', 'Approval settings'], ['po/users', 'Users'], ['po/check', 'Data check'], ['po/signins', 'Sign-ins']] : [])]]] : [])];
+  return g;
+};
+const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', indent: 'indents', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', install: 'installs', discard: 'discards' };
 async function poRoute(a) {
   if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
-  const [p, x, y] = a;
+  const [p, x, y] = a, proc = poCan('procurement', 'admin');
   if (!p || p === 'dash') return poDash();
   if (p === 'docs') return poDocs();
   if (p === 'doc') return poDoc(x);
   if (p === 'print') return poPrint(x);
   if (p === 'adv') return poAdvance(x, y);
   if (p === 'reports') return poReports();
-  if (p === 'masters' && poCan('procurement', 'admin')) return poMasters(x);
+  if (p === 'inbox') return poInbox();
+  if (p === 'indents') return poIndents();
+  if (p === 'indent') return poIndent(x);
+  if (p === 'rfqs') return poRfqs();
+  if (p === 'rfq') return poRfq(x);
+  if (p === 'receipts') return poReceipts();
+  if (p === 'receipt') return poReceipt(x);
+  if (p === 'invoices') return poInvoices();
+  if (p === 'invoice') return poInvoice(x);
+  if (p === 'installs') return poInstalls();
+  if (p === 'install') return poInstall(x);
+  if (p === 'discards') return poDiscards();
+  if (p === 'discard') return poDiscard(x);
+  if (p === 'masters' && proc) return poMasters(x);
+  if (p === 'companies' && proc) return poCompanies();
+  if (p === 'flow' && poCan('admin')) return poFlowSettings();
+  if (p === 'check' && poCan('admin')) return poDataCheck();
+  if (p === 'signins' && poCan('admin')) return poSignIns();
   if (p === 'users' && poCan('admin')) return poUsers();
   view.innerHTML = '<p>Page not available for your role.</p>';
 }
 async function poHomeCounts() {
-  const q = s => sb.from('po_documents').select('id', { count: 'exact', head: true }).eq('status', s);
-  const [d, a] = await Promise.all([q('draft'), q('approved')]);
-  return { drafts: d.count || 0, approved: a.count || 0, err: d.error || a.error };
+  try { return await rpc('po_home_counts'); } catch (e) { return { err: e }; }
 }
 
 /* ---------- advance certificate ---------- */
@@ -26,9 +52,9 @@ function poCertHtml(d, ctx, calc, f) {
   const pr = ctx.project || {}, ve = ctx.vendor || {};
   const rows = [
     ['1. Original Contract Value', calc.original], ['2. Net Change by Variation Orders', calc.variation], ['3. Final Contract Value', calc.final],
-    [`4. Advance Certified (${advLabel(f.type, f.input, f.mode)})`, calc.advance_total], ['5. Gross Certified Till Date', calc.advance_total],
+    [`4. Advance Certified (${advLabel(f.type, f.input, f.mode)})`, calc.advance_total], ['5. Gross Certified Till Date', calc.final],
     ['6. Deduction of Mobilisation Advance', 0], ['7. Deduction of Retention Amount', 0], ['8. Any Other Deductions', calc.other],
-    ['9. Total Net Certified till date', r2(calc.advance_total - calc.other)], ['10. Less Previous Certificates', calc.prev],
+    ['9. Total Net Certified till date', calc.advance_total], ['10. Less Previous Certificates', calc.prev],
     ['11. Balance to finish (Incl GST)', calc.balance], ['12. Current Net Payment Due', calc.net]];
   return `<div class="podoc cert"><div class="chead"><div class="big">${esc(pr.company_name)}</div><div class="tag">ADVANCE CERTIFICATION</div></div>
     <div class="crow"><div><b>Project Name</b> : ${esc(pr.name)}<br><b>Package Description</b> : ${esc(d.narration)}<br><b>Purchase/Work Order No</b> : ${esc(d.base_no)}<br><b>Purchase/Work Order Val</b> : Rs. ${poMoney0(d.grand_total)}<br><b>Expense Type</b> : ${esc(d.expense_type)}</div>
@@ -194,10 +220,15 @@ function poMasterList(box) {
   draw();
 }
 function poMasterForm(cfg, row, redraw) {
-  const body = cfg.fields.map(([k, label, type, req]) => type === 'area' ? `<label>${label}</label><textarea id="mf_${k}" rows="2">${esc(row && row[k])}</textarea>` : `<label>${label}${req ? ' *' : ''}</label><input id="mf_${k}" ${type === 'number' ? 'type="number" step="any"' : ''} value="${esc(row && row[k])}">`).join('');
-  modal({ title: (row ? 'Edit ' : 'Add ') + cfg.title.replace(/s$/, '').toLowerCase(), body, wide: true, onSave: async () => {
+  const isProj = cfg.table === 'po_projects';
+  const coPick = isProj ? `<label>Billing company (fills the company fields below)</label><select id="mf_company"><option value="">Not linked</option>${(PO.companies || []).filter(c => c.active || (row && row.company_id === c.id)).map(c => `<option value="${c.id}" ${row && row.company_id === c.id ? 'selected' : ''}>${esc(c.name)}${c.branch ? ' - ' + esc(c.branch) : ''}${c.gstin ? ' (' + esc(c.gstin) + ')' : ''}</option>`).join('')}</select>` : '';
+  const body = coPick + cfg.fields.map(([k, label, type, req]) => type === 'area' ? `<label>${label}</label><textarea id="mf_${k}" rows="2">${esc(row && row[k])}</textarea>` : `<label>${label}${req ? ' *' : ''}</label><input id="mf_${k}" ${type === 'number' ? 'type="number" step="any"' : ''} value="${esc(row && row[k])}">`).join('');
+  modal({ title: (row ? 'Edit ' : 'Add ') + cfg.title.replace(/s$/, '').toLowerCase(), body, wide: true,
+    init: () => { const cs = $('#mf_company'); if (cs) cs.onchange = () => { const c = (PO.companies || []).find(x => x.id === cs.value); if (!c) return; [['company_name', c.name], ['gstin', c.gstin], ['pan', c.pan], ['state', c.state]].forEach(([k, v]) => { const el = $('#mf_' + k); if (el && v) el.value = v; }); } },
+    onSave: async () => {
     const rec = {}; cfg.fields.forEach(([k, l, type, req]) => { let v = mval('mf_' + k); if (req && !v) throw new Error(l + ' is required.'); rec[k] = v === '' ? null : (type === 'number' ? Number(v) : v); });
     if (cfg.table === 'po_projects' && rec.code) rec.code = rec.code.toUpperCase().replace(/\s+/g, '');
+    if (isProj) rec.company_id = mval('mf_company') || null;
     if (cfg.table === 'po_items' && rec.gst == null) rec.gst = 18;
     const { error } = row ? await sb.from(cfg.table).update(rec).eq('id', row.id) : await sb.from(cfg.table).insert(rec);
     if (error) throw new Error(/duplicate key/i.test(error.message) ? 'That name or code already exists.' : error.message);

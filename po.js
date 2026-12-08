@@ -3,7 +3,7 @@
 const PO = { projects: [], vendors: [], items: [], terms: [], settings: {}, loaded: false, dirty: false };
 const poCan = (...r) => r.includes(S.poRole);
 const PO_ROLE_LABEL = { user: 'User', procurement: 'Procurement', admin: 'Admin' };
-const POSTAT = { draft: 'Draft', approved: 'Approved', issued: 'Issued', void: 'Void' };
+const POSTAT = { draft: 'Draft', submitted: 'Awaiting approval', approved: 'Approved', issued: 'Issued', void: 'Void' };
 const poBadge = st => `<span class="badge po-${esc(st)}">${esc(POSTAT[st] || st)}</span>`;
 const rnd0 = n => { n = Number(n); return (n < 0 ? -1 : 1) * Math.round(Math.abs(n) + 1e-7); };   // half away from zero, like the database
 const r2 = n => rnd0(Number(n) * 100) / 100;
@@ -16,8 +16,9 @@ const docNo = d => `${d.base_no}-A${d.amend_no}`;
 
 async function poLoad(force) {
   if (PO.loaded && !force) return;
-  const [pr, ve, it, te, se] = await Promise.all([fetchAll('po_projects', 'name'), fetchAll('po_vendors', 'name'), fetchAll('po_items', 'code'), fetchAll('po_terms', 'clause_no'), sb.from('po_settings').select('*')]);
+  const [pr, ve, it, te, se, co] = await Promise.all([fetchAll('po_projects', 'name'), fetchAll('po_vendors', 'name'), fetchAll('po_items', 'code'), fetchAll('po_terms', 'clause_no'), sb.from('po_settings').select('*'), sb.from('po_companies').select('*').order('name')]);
   if (se.error) throw se.error;
+  PO.companies = co.error ? [] : (co.data || []);
   PO.projects = pr; PO.vendors = ve; PO.items = it; PO.terms = te;
   PO.settings = {}; (se.data || []).forEach(r => { PO.settings[r.key] = r.value; });
   PO.loaded = true;
@@ -181,7 +182,7 @@ async function poDocs() {
 async function poDocsLoad() {
   const box = $('#plist'); if (!box) return;
   const from = PL.page * PL_PAGE;
-  const stNames = ['draft', 'approved', 'issued', 'void'];
+  const stNames = ['draft', 'submitted', 'approved', 'issued', 'void'];
   const [res, ...cnt] = await Promise.all([
     plFilter(sb.from('po_doc_list').select('*', { count: 'exact' })).order('doc_date', { ascending: false }).order('base_no', { ascending: false }).order('amend_no', { ascending: false }).range(from, from + PL_PAGE - 1),
     ...stNames.map(s => plFilter(sb.from('po_doc_list').select('id', { count: 'exact', head: true }), true).eq('status', s))]);
@@ -258,13 +259,13 @@ async function poDoc(id) {
   PD.d = d; PD.items = (it.data || []).map(x => ({ ...x })); PD.dirty = false;
   const edit = canEditDoc(d), proj = poProj(d.project_id), ven = poVend(d.vendor_id), sn = d.snapshot;
   const pr = sn ? sn.project : proj, vn = sn ? sn.vendor : ven;
-  const steps = ['draft', 'approved', 'issued'], cur = d.status === 'void' ? -1 : steps.indexOf(d.status);
+  const steps = ['draft', 'submitted', 'approved', 'issued'], cur = d.status === 'void' ? -1 : steps.indexOf(d.status);
   const stepper = d.status === 'void' ? `<div class="stepper"><span class="stp void">Void</span></div><p class="err">Void: ${esc(d.void_reason)}</p>` :
     `<div class="stepper">${steps.map((s, i) => `<span class="stp ${i < cur ? 'done' : i === cur ? 'now' : ''}">${i + 1}. ${POSTAT[s]}</span>`).join('<i></i>')}</div>`;
   const acts = [];
   if (edit) acts.push('<button class="btn sec" id="pdsave">Save draft</button>');
   acts.push('<button class="btn sec" id="pdprint">Preview / Print</button>');
-  if (d.status === 'draft' && poCan('procurement', 'admin')) acts.push('<button class="btn" id="pdappr">Approve</button>');
+  if (canEditDoc(d)) acts.push('<button class="btn" id="pdsubmit">Submit for approval</button>');
   if (d.status === 'approved' && poCan('procurement', 'admin')) acts.push('<button class="btn sec" id="pdback">Send back</button><button class="btn" id="pdissue">Issue</button>');
   const latest = (vs.data || []).every(v => v.amend_no <= d.amend_no);
   if (d.status === 'issued' && poCan('procurement', 'admin')) { if (latest) acts.push('<button class="btn sec" id="pdamend">Create amendment</button>'); acts.push('<button class="btn sec" id="pdadv">Advance certificate</button>'); }
@@ -296,6 +297,7 @@ async function poDoc(id) {
       <div class="card sticky"><h3 style="margin-top:0">Totals</h3><div id="pdtot"></div></div>
       <div class="card"><h3 style="margin-top:0">Versions</h3>${(vs.data || []).map(v => `<div class="trow vrow ${v.id === d.id ? 'cur' : ''}" data-id="${v.id}"><span>A${v.amend_no} ${poBadge(v.status)}</span><b>${poMoney0(v.grand_total)}</b></div>`).join('')}</div>
       ${(ce.data || []).length ? `<div class="card"><h3 style="margin-top:0">Advance certificates</h3>${ce.data.map(c => `<div class="trow vrow" data-cert="${c.id}"><span>${esc(poDate(c.created_at))} ${esc(c.invoice_no || '')}</span><b>${poMoney0(c.result.advance_total)}</b></div>`).join('')}</div>` : ''}
+      <div id="flowbox"></div>
       <div class="card"><h3 style="margin-top:0">History</h3>${(lg.data || []).map(l => `<div class="hist"><b>${esc(l.action)}</b> ${esc(l.detail || '')}<br><small class="mute">${esc(l.user_name)} - ${esc(new Date(l.at || l.logged_at).toLocaleString('en-GB'))}</small></div>`).join('') || '<p class="mute">Nothing yet.</p>'}</div>
     </div></div>`;
   $('#pcr').onclick = () => go('#/po/docs');
@@ -319,11 +321,12 @@ async function poDoc(id) {
     on('pdpick', async () => poPicker());
     pdRefresh();
   } else pdRefresh();
-  on('pdappr', async () => {
+  on('pdsubmit', async () => {
     if (edit || canEditDoc(d)) await pdSave(true);
-    if (!(await confirmBox('Approve this ' + d.doc_type + '? It can no longer be edited unless it is sent back.', 'Approve', false))) return;
-    const { error: e } = await sb.rpc('po_approve', { p_id: d.id }); if (e) throw e; toast('Approved'); await poDoc(d.id);
+    if (!(await confirmBox('Submit this ' + d.doc_type + ' for approval? It cannot be edited while it waits.', 'Submit', false))) return;
+    const r = await rpc('po_submit', { p_id: d.id }); toast(r === 'auto' ? 'Approved (no approver is set for this step)' : 'Sent for approval'); await poDoc(d.id);
   });
+  flowRender('po', d.id, () => poDoc(d.id).catch(fail)).catch(() => { });
   on('pdback', async () => {
     modal({ title: 'Send back to draft', body: '<label>Reason</label><textarea id="rsn" rows="2"></textarea>', save: 'Send back', onSave: async () => { const { error: e } = await sb.rpc('po_reject', { p_id: d.id, p_reason: mval('rsn') }); if (e) throw e; }, after: () => poDoc(d.id) });
   });
