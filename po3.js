@@ -12,6 +12,7 @@ const fmtWhen = d => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', m
 const numv = v => { const n = Number(v); return isFinite(n) ? n : 0; };
 const poProjName = id => { const p = poProj(id); return p ? p.name : ''; };
 const isAuto = r => r === 'auto';
+const ACT_LABEL = { submitted: 'sent for approval', approved: 'approved', ultimate: 'approved (ultimate approver)', rejected: 'rejected', hold: 'put on hold', query: 'raised a query', reply: 'replied' };
 const submitMsg = r => isAuto(r) ? 'Approved (no approver is set for this step)' : 'Sent for approval';
 
 /* ---------- approval box on a record ---------- */
@@ -21,17 +22,23 @@ async function flowRender(entity, id, reload) {
   if (!q) { box.innerHTML = ''; return; }
   const head = q.status === 'pending' ? `Waiting for <b>${esc(q.waiting_for)}</b>${q.levels > 1 ? ` (step ${q.level} of ${q.levels})` : ''}. Sent by ${esc(q.submitted_by)} on ${esc(fmtWhen(q.created_at))}.`
     : q.status === 'approved' ? 'Approved.' : q.status === 'rejected' ? `<span class="err">Rejected: ${esc(q.reason)}</span>` : 'Withdrawn.';
-  const acts = (q.actions || []).map(a => `<div class="hist"><b>${esc(a.action === 'ultimate' ? 'approved (ultimate approver)' : a.action)}</b> ${esc(a.user)}${a.note ? ' - ' + esc(a.note) : ''}<br><small class="mute">${esc(fmtWhen(a.at))}</small></div>`).join('');
-  const btns = (q.can_decide ? '<button class="btn" data-fa="ap">Approve</button><button class="btn red" data-fa="rj">Reject</button>' : '') +
+  const flag = q.status === 'pending' && q.flag ? `<p class="flagnote ${esc(q.flag)}"><b>${q.flag === 'hold' ? 'On hold' : 'Query'}</b> (${esc(q.flag_by)}): ${esc(q.flag_note)}${q.flag === 'query' ? (q.can_reply ? '' : '<br><small>Waiting for the sender to reply.</small>') : ''}</p>` : '';
+  const acts = (q.actions || []).map(a => `<div class="hist"><b>${esc(ACT_LABEL[a.action] || a.action)}</b> ${esc(a.user)}${a.note ? ' - ' + esc(a.note) : ''}<br><small class="mute">${esc(fmtWhen(a.at))}</small></div>`).join('');
+  const btns = (q.can_decide ? `<button class="btn" data-fa="ap">Approved</button><button class="btn sec" data-fa="hd">Hold</button><button class="btn sec" data-fa="qr">Query</button><button class="btn red" data-fa="rj">Rejected</button>` : '') +
+    (q.can_reply ? '<button class="btn" data-fa="rp">Reply to query</button>' : '') +
     (q.status === 'pending' && (q.mine || poCan('admin')) ? '<button class="btn sec" data-fa="wd">Withdraw</button>' : '');
-  box.innerHTML = `<div class="card flow ${esc(q.status)}"><h3 style="margin-top:0">Approval</h3><p>${head}</p>${acts}${btns ? `<div class="pa" style="margin-top:8px">${btns}</div>` : ''}</div>`;
+  box.innerHTML = `<div class="card flow ${esc(q.status)}"><h3 style="margin-top:0">Approval</h3><p>${head}</p>${flag}${acts}${btns ? `<div class="pa" style="margin-top:8px">${btns}</div>` : ''}</div>`;
+  const note = (title, label, save, fn, done) => modal({ title, danger: save === 'Rejected', body: `<label>${label}</label><textarea id="fnote" rows="3"></textarea>`, save, onSave: async () => { await fn(mval('fnote')); }, after: () => { toast(done); reload(); } });
   box.onclick = async e => {
     const b = e.target.closest('button[data-fa]'); if (!b) return;
     try {
-      if (b.dataset.fa === 'ap') { const r = await rpc('po_flow_decide', { p_req: q.id, p_approve: true, p_note: null }); toast(r === 'approved' ? 'Approved' : 'Approved, moved to the next level'); reload(); }
-      else if (b.dataset.fa === 'wd') { if (!(await confirmBox('Withdraw this request? It goes back to draft.', 'Withdraw', false))) return; await rpc('po_flow_withdraw', { p_entity: entity, p_id: id }); toast('Withdrawn'); reload(); }
-      else modal({ title: 'Reject', danger: true, body: '<label>Reason (required)</label><textarea id="rjr" rows="2"></textarea>', save: 'Reject',
-        onSave: async () => { await rpc('po_flow_decide', { p_req: q.id, p_approve: false, p_note: mval('rjr') }); }, after: () => { toast('Rejected and sent back'); reload(); } });
+      const k = b.dataset.fa;
+      if (k === 'ap') { const r = await rpc('po_flow_decide', { p_req: q.id, p_approve: true, p_note: null }); toast(r === 'approved' ? 'Approved' : 'Approved, moved to the next level'); reload(); }
+      else if (k === 'wd') { if (!(await confirmBox('Withdraw this request? It goes back to draft.', 'Withdraw', false))) return; await rpc('po_flow_withdraw', { p_entity: entity, p_id: id }); toast('Withdrawn'); reload(); }
+      else if (k === 'hd') note('Hold', 'Why is it on hold? (required)', 'Put on hold', n => rpc('po_flow_mark', { p_req: q.id, p_action: 'hold', p_note: n }), 'Put on hold');
+      else if (k === 'qr') note('Query', 'Your question for the sender (required)', 'Send query', n => rpc('po_flow_mark', { p_req: q.id, p_action: 'query', p_note: n }), 'Query sent');
+      else if (k === 'rp') note('Reply to query', 'Your reply (required)', 'Send reply', n => rpc('po_flow_reply', { p_req: q.id, p_note: n }), 'Reply sent');
+      else note('Rejected', 'Reason (required)', 'Rejected', n => rpc('po_flow_decide', { p_req: q.id, p_approve: false, p_note: n }), 'Rejected and sent back');
     } catch (er) { fail(er); }
   };
 }
@@ -55,15 +62,16 @@ async function wfList(o) {
   const cnt = s => s === 'open' ? rows.filter(isOpen).length : s === 'all' ? rows.length : rows.filter(r => r.status === s).length;
   const draw = () => {
     const q = st.q.toLowerCase();
-    const list = rows.filter(r => (st.s === 'all' || (st.s === 'open' ? isOpen(r) : r.status === st.s)) && (!q || o.cols.some(c => String(c[1](r)).toLowerCase().includes(q))));
-    $('#wlb').innerHTML = list.length ? `<div class="tw"><table><thead><tr>${o.cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="clk" data-id="${r.id}">${o.cols.map(c => `<td class="${c[2] || ''}">${c[3] ? c[1](r) : esc(c[1](r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${esc(o.empty || 'Nothing here.')}</p>`;
+    const list = rows.filter(r => (st.s === 'all' || (st.s === 'open' ? isOpen(r) : r.status === st.s)) && (!o.pass || o.pass(r, st)) && (!q || o.cols.some(c => String(c[1](r)).toLowerCase().includes(q))));
+    $('#wlb').innerHTML = (o.stats ? o.stats(list) : '') + (list.length ? `<div class="tw"><table><thead><tr>${o.cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="clk" data-id="${r.id}">${o.cols.map(c => `<td class="${c[2] || ''}">${c[3] ? c[1](r) : esc(c[1](r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${esc(o.empty || 'Nothing here.')}</p>`);
     document.querySelectorAll('#wlc .chip').forEach(c => c.classList.toggle('on', c.dataset.s === st.s));
   };
   const chips = [['open', 'Open'], ...o.statuses.map(s => [s, WFSTAT[s] || s]), ['all', 'All']];
   view.innerHTML = `${pageHead(o.title, o.newBtn ? `<button class="btn" id="wlnew">${esc(o.newBtn)}</button>` : '')}${o.hint ? `<p class="mute">${esc(o.hint)}</p>` : ''}
-    <div class="filters"><input id="wlq" placeholder="Search" value="${esc(st.q)}"></div>
+    <div class="filters"><input id="wlq" placeholder="Search" value="${esc(st.q)}">${o.bar ? o.bar(st, rows) : ''}</div>
     <div class="chips" id="wlc">${chips.map(c => `<button class="chip" data-s="${c[0]}">${esc(c[1])} <small>${cnt(c[0])}</small></button>`).join('')}</div><div id="wlb"></div>`;
   $('#wlq').oninput = e => { st.q = e.target.value; draw(); };
+  view.querySelectorAll('[data-xf]').forEach(el => { el.onchange = () => { st[el.dataset.xf] = el.value; draw(); }; });
   $('#wlc').onclick = e => { const c = e.target.closest('.chip'); if (c) { st.s = c.dataset.s; draw(); } };
   $('#wlb').onclick = e => { const tr = e.target.closest('tr.clk'); if (tr) go(o.route + tr.dataset.id); };
   if (o.newBtn) $('#wlnew').onclick = o.onNew;
@@ -113,7 +121,7 @@ async function poInbox() {
   view.innerHTML = `${pageHead('My approvals')}<div class="chips" id="aic">${tabs.map(t => `<button class="chip ${AI.mode === t[0] ? 'on' : ''}" data-m="${t[0]}">${t[1]}</button>`).join('')}</div>
     ${rows.length ? `<div class="tw"><table><thead><tr><th>Step</th><th>What</th><th>Property</th><th class="num">Amount</th><th>Sent by</th><th>Sent</th><th>Status</th></tr></thead><tbody>${rows.map(r => `<tr class="clk" data-e="${esc(r.entity)}" data-i="${esc(r.entity_id)}">
       <td>${esc(STEP_LABEL[r.step] || r.step)}</td><td>${esc(r.title)}</td><td>${esc(r.project)}</td><td class="num">${poMoney0(r.amount)}</td><td>${esc(r.submitted_by)}</td><td class="nw">${esc(fmtWhen(r.created_at))}</td>
-      <td>${r.status === 'pending' ? (r.can_decide ? '<span class="badge po-approved">Your turn</span>' : `<span class="mute">with ${esc(r.waiting_for)}</span>`) : wfBadge(r.status === 'cancelled' ? 'cancelled' : r.status)}${r.status === 'rejected' && r.reason ? `<br><small class="err">${esc(r.reason)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      <td>${r.status === 'pending' && r.flag ? `<span class="badge po-${r.flag === 'hold' ? 'draft' : 'submitted'}">${r.flag === 'hold' ? 'On hold' : 'Query'}</span> ` : ''}${r.status === 'pending' ? (r.can_decide ? '<span class="badge po-approved">Your turn</span>' : `<span class="mute">with ${esc(r.waiting_for)}</span>`) : wfBadge(r.status === 'cancelled' ? 'cancelled' : r.status)}${r.status === 'rejected' && r.reason ? `<br><small class="err">${esc(r.reason)}</small>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : `<p class="mute">${AI.mode === 'todo' ? 'Nothing is waiting for you.' : 'Nothing here.'}</p>`}`;
   $('#aic').onclick = e => { const b = e.target.closest('.chip'); if (b) { AI.mode = b.dataset.m; poInbox().catch(fail); } };
   view.querySelectorAll('tr.clk').forEach(tr => { tr.onclick = () => go(ENT_ROUTE[tr.dataset.e] + tr.dataset.i); });
@@ -122,14 +130,23 @@ async function poInbox() {
 /* ---------- Indent ---------- */
 const IN = { d: null, items: [] };
 const indEdit = d => d.status === 'draft' && (poCan('procurement', 'admin') || d.requested_by === S.userId);
+const indOpts = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(v => `<option value="${esc(v[0])}" ${cur === v[0] ? 'selected' : ''}>${esc(v[1])}</option>`).join('');
 async function poIndents() {
-  return wfList({ key: 'indent', title: '1. Indent', hint: 'A request for something to be bought or done. It is approved first, then sourced (quotes) or ordered directly.', table: 'po_indents', select: '*, po_indent_items(qty,est_rate)',
+  return wfList({ key: 'indent', title: '1. Indent', hint: 'A request for something to be bought or done: WRF (work at site) or MIS (finished goods). It is approved first, then sourced (quotes) or ordered directly.', table: 'po_indents', select: '*, po_indent_items(qty,est_rate)',
     open: ['draft', 'submitted', 'approved', 'sourcing'], statuses: ['draft', 'submitted', 'approved', 'sourcing', 'ordered', 'cancelled'], route: '#/po/indent/', newBtn: '+ New indent', empty: 'No indents yet.',
     map: r => ({ ...r, _val: (r.po_indent_items || []).reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0), _n: (r.po_indent_items || []).length }),
-    cols: [['Number', r => `<b>${esc(r.indent_no)}</b>`, 'nw', 1], ['Property', r => poProjName(r.project_id)], ['What for', r => r.title || '-', 'cut'], ['Needed by', r => r.needed_by ? poDate(r.needed_by) : '-', 'nw'], ['Requested by', r => r.requested_by_name || ''],
-      ['Lines', r => r._n, 'num'], ['Est. value', r => poMoney0(r._val), 'num'], ['Status', r => wfBadge(r.status), '', 1]],
-    onNew: () => modal({ title: 'New indent', body: `<label>Property</label><select id="nip"><option value="">Choose property</option>${projOptions()}</select><p class="mute">The number comes from the property code.</p>`, save: 'Create draft',
-      onSave: async () => { if (!mval('nip')) throw new Error('Choose a property.'); go('#/po/indent/' + await rpc('indent_create', { p_project: mval('nip') })); } }) });
+    bar: (st, rows) => `<label class="inl">From <input type="date" data-xf="from" value="${esc(st.from || '')}"></label><label class="inl">To <input type="date" data-xf="to" value="${esc(st.to || '')}"></label>
+      <select data-xf="type">${indOpts([['WRF', 'WRF'], ['MIS', 'MIS']], st.type, 'WRF and MIS')}</select>
+      <select data-xf="proj">${indOpts(PO.projects.map(p => [p.id, p.name]), st.proj, 'All properties')}</select>
+      <select data-xf="mgr">${indOpts([...new Set(rows.map(r => r.project_manager).filter(Boolean))].sort().map(m => [m, m]), st.mgr, 'All project managers')}</select>
+      <select data-xf="by">${indOpts([...new Set(rows.map(r => r.requested_by_name).filter(Boolean))].sort().map(m => [m, m]), st.by, 'All indenters')}</select>`,
+    pass: (r, st) => (!st.from || String(r.created_at).slice(0, 10) >= st.from) && (!st.to || String(r.created_at).slice(0, 10) <= st.to) && (!st.type || r.indent_type === st.type)
+      && (!st.proj || r.project_id === st.proj) && (!st.mgr || r.project_manager === st.mgr) && (!st.by || r.requested_by_name === st.by),
+    stats: list => { const n = s => list.filter(r => r.status === s).length; return `<div class="stats"><div class="stat"><b>${list.length}</b><span>Indents shown</span></div><div class="stat"><b>${poShort(list.reduce((t, r) => t + r._val, 0))}</b><span>Estimated value</span></div><div class="stat"><b>${n('submitted')}</b><span>In approval</span></div><div class="stat"><b>${n('approved') + n('sourcing')}</b><span>To order</span></div><div class="stat"><b>${n('ordered')}</b><span>Ordered</span></div></div>`; },
+    cols: [['Number', r => `<b>${esc(r.indent_no)}</b>`, 'nw', 1], ['Type', r => r.indent_type || 'WRF'], ['Property', r => poProjName(r.project_id)], ['What for', r => r.title || '-', 'cut'], ['Required by', r => r.needed_by ? poDate(r.needed_by) : '-', 'nw'], ['Requested by', r => r.requested_by_name || ''],
+      ['CAPEX / OPEX', r => r.expense_type || '-'], ['Lines', r => r._n, 'num'], ['Est. value', r => poMoney0(r._val), 'num'], ['Status', r => wfBadge(r.status), '', 1]],
+    onNew: () => modal({ title: 'New indent', body: `<label>Type</label><select id="nit"><option value="WRF">WRF - work at site</option><option value="MIS">MIS - finished goods</option></select><label>Property</label><select id="nip"><option value="">Choose property</option>${projOptions()}</select><p class="mute">The number comes from the type and the property code, for example WRF-ABC-001.</p>`, save: 'Create draft',
+      onSave: async () => { if (!mval('nip')) throw new Error('Choose a property.'); go('#/po/indent/' + await rpc('indent_create', { p_project: mval('nip'), p_type: mval('nit') })); } }) });
 }
 function indRows(edit) {
   if (!IN.items.length) return `<tr><td colspan="9" class="mute">No items yet.${edit ? ' Use "+ From item master" or "+ Free line".' : ''}</td></tr>`;
@@ -138,7 +155,7 @@ function indRows(edit) {
     : `<tr><td>${i + 1}</td><td><b>${esc(it.item_name)}</b></td><td>${esc(it.description)}</td><td>${esc(it.unit)}</td><td class="num">${esc(numv(it.qty))}</td><td class="num">${poMoney(it.est_rate)}</td><td class="num">${esc(numv(it.gst))}%</td><td class="num">${poMoney(numv(it.qty) * numv(it.est_rate))}</td><td></td></tr>`).join('');
 }
 const indTotal = () => IN.items.reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0);
-const indHead = () => ({ title: mval('intitle'), needed_by: mval('inneed'), notes: mval('innotes') });
+const indHead = () => ({ title: mval('intitle'), needed_by: mval('inneed'), notes: mval('innotes'), billing_company_id: mval('incomp'), cost_center: mval('incc'), expense_type: mval('inexp'), budget: mval('inbud') });
 const indPayload = () => IN.items.map(i => ({ item_code: i.item_code || '', item_name: i.item_name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: numv(i.qty), est_rate: numv(i.est_rate), gst: numv(i.gst), note: i.note || '' }));
 async function poIndent(id) {
   await poLoad();
@@ -150,6 +167,8 @@ async function poIndent(id) {
   const acts = [];
   if (edit) acts.push('<button class="btn sec" id="insave">Save</button><button class="btn" id="insub">Submit for approval</button>');
   if ((d.status === 'draft' || d.status === 'approved') && (proc || d.requested_by === S.userId)) acts.push('<button class="btn sec" id="incan">Cancel indent</button>');
+  if (['cancelled', 'approved', 'sourcing', 'ordered'].includes(d.status) && (proc || d.requested_by === S.userId)) acts.push('<button class="btn sec" id="inre">Re-initiate</button>');
+  acts.push('<button class="btn sec" id="inprint">Print form</button>');
   if (proc && ['approved', 'sourcing'].includes(d.status)) acts.push('<button class="btn" id="inrfq">Get quotes (RFQ)</button><button class="btn sec" id="indir">Order directly</button>');
   const steps = [['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved'], ['sourcing', 'Sourcing'], ['ordered', 'Ordered']];
   view.innerHTML = `<p class="crumbs"><a id="icr">Indents</a> / ${esc(d.indent_no)}</p>${pageHead(`${esc(d.indent_no)} ${wfBadge(d.status)}`, acts.join(''))}
@@ -159,16 +178,24 @@ async function poIndent(id) {
         <div><label>Property</label><div class="ro">${esc(poProjName(d.project_id))}</div></div>
         <div><label>Requested by</label><div class="ro">${esc(d.requested_by_name)}</div></div>
         <div class="wide2"><label>What is it for (required)</label>${edit ? `<input id="intitle" value="${esc(d.title)}">` : `<div class="ro">${esc(d.title) || '-'}</div>`}</div>
-        <div><label>Needed by</label>${edit ? `<input id="inneed" type="date" value="${esc(d.needed_by)}">` : `<div class="ro">${esc(d.needed_by ? poDate(d.needed_by) : '-')}</div>`}</div>
-        <div class="wide2"><label>Notes</label>${edit ? `<textarea id="innotes" rows="2">${esc(d.notes)}</textarea>` : `<div class="ro">${esc(d.notes) || '-'}</div>`}</div></div></div>
+        <div><label>Required date</label>${edit ? `<input id="inneed" type="date" value="${esc(d.needed_by)}">` : `<div class="ro">${esc(d.needed_by ? poDate(d.needed_by) : '-')}</div>`}</div>
+        <div><label>Type</label><div class="ro">${esc(d.indent_type === 'MIS' ? 'MIS - finished goods' : 'WRF - work at site')}</div></div>
+        <div><label>Project manager</label><div class="ro">${esc(d.project_manager) || '-'}</div></div>
+        <div><label>Billing company</label>${edit ? `<select id="incomp"><option value="">Choose</option>${(PO.companies || []).filter(c => c.active || c.id === d.billing_company_id).map(c => `<option value="${c.id}" ${c.id === d.billing_company_id ? 'selected' : ''}>${esc(c.name)}${c.branch ? ' - ' + esc(c.branch) : ''}</option>`).join('')}</select>` : `<div class="ro">${esc(((PO.companies || []).find(c => c.id === d.billing_company_id) || {}).name) || '-'}</div>`}</div>
+        <div><label>Cost center</label>${edit ? `<input id="incc" value="${esc(d.cost_center)}">` : `<div class="ro">${esc(d.cost_center) || '-'}</div>`}</div>
+        <div><label>CAPEX or OPEX</label>${edit ? `<select id="inexp"><option value="">Choose</option>${['CAPEX', 'OPEX'].map(x => `<option ${d.expense_type === x ? 'selected' : ''}>${x}</option>`).join('')}</select>` : `<div class="ro">${esc(d.expense_type) || '-'}</div>`}</div>
+        <div><label>Budget (Rs.)</label>${edit ? `<input id="inbud" type="number" min="0" step="any" value="${esc(d.budget)}">` : `<div class="ro">${d.budget == null ? '-' : poMoney0(d.budget)}</div>`}</div>
+        <div class="wide2"><label>Site remarks</label>${edit ? `<textarea id="innotes" rows="2">${esc(d.notes)}</textarea>` : `<div class="ro">${esc(d.notes) || '-'}</div>`}</div></div></div>
       <div class="card"><div class="ph"><h3 style="margin:0">Items</h3>${edit ? '<div class="pa"><button class="btn sec sm" id="inpick">+ From item master</button><button class="btn sec sm" id="infree">+ Free line</button></div>' : ''}</div>
         <div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>Unit</th><th class="num">Qty</th><th class="num">Est. rate</th><th class="num">GST %</th><th class="num">Est. amount</th><th></th></tr></thead><tbody id="init">${indRows(edit)}</tbody></table></div>
-        <p class="mute">Estimated value (before GST): <b id="intot">${poMoney(indTotal())}</b>. Rates here are estimates; the real rates come from quotes or the order.</p></div>
+        <p class="mute">Estimated value (before GST): <b id="intot">${poMoney(indTotal())}</b>${d.budget != null ? ` against a budget of ${poMoney0(d.budget)}` : ''}. Rates here are estimates; the real rates come from quotes or the order.</p><p class="err" id="inover"></p></div>
     </div><div>${sideBoxes}</div></div>`;
   $('#icr').onclick = () => go('#/po/indents');
+  const over = () => { const b = $('#inover'), bud = edit ? mval('inbud') : d.budget; if (b) b.textContent = bud !== '' && bud != null && indTotal() > numv(bud) ? 'The estimated value is above the budget.' : ''; };
+  over();
   if (edit) {
-    const fresh = () => { $('#init').innerHTML = indRows(true); $('#intot').textContent = poMoney(indTotal()); };
-    view.oninput = e => { const tr = e.target.closest('#init tr[data-i]'); if (tr && e.target.dataset.f) { IN.items[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; tr.querySelector('.amt').textContent = poMoney(numv(IN.items[Number(tr.dataset.i)].qty) * numv(IN.items[Number(tr.dataset.i)].est_rate)); $('#intot').textContent = poMoney(indTotal()); } };
+    const fresh = () => { $('#init').innerHTML = indRows(true); $('#intot').textContent = poMoney(indTotal()); over(); };
+    view.oninput = e => { const tr = e.target.closest('#init tr[data-i]'); if (tr && e.target.dataset.f) { IN.items[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; tr.querySelector('.amt').textContent = poMoney(numv(IN.items[Number(tr.dataset.i)].qty) * numv(IN.items[Number(tr.dataset.i)].est_rate)); $('#intot').textContent = poMoney(indTotal()); } if (e.target.id === 'inbud') over(); };
     $('#init').onclick = e => { const b = e.target.closest('[data-del]'); if (b) { IN.items.splice(Number(b.dataset.del), 1); fresh(); } };
     on3('infree', async () => { IN.items.push({ item_name: '', description: '', unit: '', qty: 1, est_rate: 0, gst: 18 }); fresh(); const l = document.querySelectorAll('#init tr[data-i]'); if (l.length) l[l.length - 1].querySelector('input').focus(); });
     on3('inpick', async () => itemPick(i => { IN.items.push({ item_code: i.code, item_name: i.name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: 1, est_rate: 0, gst: numv(i.gst) }); fresh(); }));
@@ -176,11 +203,34 @@ async function poIndent(id) {
     on3('insave', async () => { await save(); toast('Saved'); reload(); });
     on3('insub', async () => { await save(); const r = await rpc('indent_submit', { p_id: d.id }); toast(submitMsg(r)); reload(); });
   }
+  on3('inprint', async () => go('#/po/indentprint/' + d.id));
+  on3('inre', async () => { if (!(await confirmBox('Make a new draft indent with the same details and items? The old one stays as it is.', 'Re-initiate', false))) return; go('#/po/indent/' + await rpc('indent_reinitiate', { p_id: d.id })); });
   on3('incan', async () => { if (!(await confirmBox('Cancel this indent?', 'Cancel indent'))) return; await rpc('indent_cancel', { p_id: d.id }); reload(); });
   on3('inrfq', async () => { const r = await rpc('rfq_create', { p_project: null, p_indent: d.id }); go('#/po/rfq/' + r); });
   on3('indir', async () => modal({ title: 'Order directly (skip quotes)', body: '<label>Type</label><select id="idt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select><p class="mute">A draft is created with these items and the estimated rates. Choose the vendor and final rates on the document.</p>', save: 'Create draft',
     onSave: async () => { go('#/po/doc/' + await rpc('indent_create_po', { p_id: d.id, p_type: mval('idt') })); } }));
   flowRender('indent', d.id, reload).catch(() => { }); evRender('indent', d.id);
+}
+
+async function poIndentPrint(id) {
+  await poLoad();
+  const [a, b] = await Promise.all([sb.from('po_indents').select('*').eq('id', id).maybeSingle(), sb.from('po_indent_items').select('*').eq('indent_id', id).order('line_no')]);
+  if (a.error) throw a.error; if (b.error) throw b.error;
+  const d = a.data; if (!d) { view.innerHTML = '<div class="card">Indent not found.</div>'; return; }
+  const pr = poProj(d.project_id) || {}, co = (PO.companies || []).find(c => c.id === d.billing_company_id) || {}, items = b.data || [];
+  const { data: ev } = await sb.from('po_request_actions').select('user_name,action,at,request_id').in('request_id', (await sb.from('po_requests').select('id').eq('entity', 'indent').eq('entity_id', id)).data.map(x => x.id)).in('action', ['approved', 'ultimate']).order('at');
+  const tot = items.reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0);
+  view.innerHTML = `<div class="ph noprint"><h2>${esc(d.indent_no)} ${wfBadge(d.status)}</h2><div class="pa"><button class="btn sec" id="pback">&larr; Back</button><button class="btn" id="pprint">Print / Save as PDF</button></div></div>
+    <div class="podoc"><div class="ctr"><div class="big"><b>${esc(co.name || pr.company_name || 'Curated Living Solutions')}</b></div><div class="tag">${d.indent_type === 'MIS' ? 'MATERIAL INDENT SLIP (MIS)' : 'WORK REQUISITION FORM (WRF)'}</div></div>
+      <table class="two"><tr><td><b>Indent No</b> : ${esc(d.indent_no)}<br><b>Property</b> : ${esc(pr.name)}<br><b>Project manager</b> : ${esc(d.project_manager)}<br><b>Raised by</b> : ${esc(d.requested_by_name)}</td>
+        <td><b>Billing company</b> : ${esc(co.name)}<br><b>Cost center</b> : ${esc(d.cost_center)}<br><b>CAPEX / OPEX</b> : ${esc(d.expense_type)}<br><b>Required date</b> : ${esc(d.needed_by ? poDate(d.needed_by) : '')}</td></tr></table>
+      <p><b>For</b> : ${esc(d.title)}<br><b>Budget</b> : ${d.budget == null ? '' : 'Rs. ' + poMoney0(d.budget)}<br><b>Site remarks</b> : ${esc(d.notes)}</p>
+      <table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>Unit</th><th class="r">Qty</th><th class="r">Est. rate</th><th class="r">Est. amount</th></tr></thead><tbody>${items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.item_name)}</td><td>${esc(i.description)}</td><td>${esc(i.unit)}</td><td class="r">${esc(numv(i.qty))}</td><td class="r">${poMoney(i.est_rate)}</td><td class="r">${poMoney(numv(i.qty) * numv(i.est_rate))}</td></tr>`).join('')}
+        <tr><td colspan="6" class="r"><b>Estimated total (before GST)</b></td><td class="r"><b>${poMoney(tot)}</b></td></tr></tbody></table>
+      <table class="sig"><tr><td>Raised by<br><br>${esc(d.requested_by_name)}</td><td>Approved by<br><br>${esc(d.approved_by_name || (ev || []).map(x => x.user_name).filter((v, i, a) => a.indexOf(v) === i).join(', '))}</td><td>Procurement</td></tr></table>
+      <p class="mute">Printed ${esc(fmtWhen(new Date().toISOString()))}. Status: ${esc(WFSTAT[d.status] || d.status)}.</p></div>`;
+  $('#pback').onclick = () => go('#/po/indent/' + id);
+  $('#pprint').onclick = () => { const t = document.title; document.title = d.indent_no; window.onafterprint = () => { document.title = t; window.onafterprint = null; }; window.print(); };
 }
 
 /* ---------- Source: RFQ, quotes, comparison, award ---------- */

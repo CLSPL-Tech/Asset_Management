@@ -194,17 +194,38 @@ async function afterLogin() {
 
 /* One shell for everything: the left sidebar has the procurement groups and, below them, the Asset Manager group. */
 const landing = () => S.mods.po ? '#/po/dash' : '#/' + TABS[S.profile.role][0][0];
+/* one Settings entry and one Reports entry; each opens a chip bar (#subbar) on top of the page */
+const setItems = () => {
+  const po = !!(S.mods && S.mods.po), pr = po && poCan('procurement', 'admin'), pa = po && poCan('admin'), ae = !!(S.mods && S.mods.asset) && canEdit(), ap = !!(S.mods && S.mods.asset) && can('procurement');
+  return [
+    { k: 'flow', t: 'Approval settings', h: '#/po/flow', g: 1, ok: pa }, { k: 'masters', t: 'Masters', h: '#/po/masters', g: 1, ok: pr }, { k: 'companies', t: 'Billing companies', h: '#/po/companies', g: 1, ok: pr },
+    { k: 'users', t: 'Users', h: '#/users', g: 1, ok: pa || ap }, { k: 'check', t: 'Data check', h: '#/po/check', g: 1, ok: pa }, { k: 'signins', t: 'Sign-ins', h: '#/po/signins', g: 1, ok: pa },
+    { k: 'struct', t: 'Structure', g: 2, ok: ae }, { k: 'company', t: 'Company', g: 2, ok: ae }, { k: 'rtypes', t: 'Room types', g: 2, ok: ae }, { k: 'cats', t: 'Asset categories', g: 2, ok: ae },
+    { k: 'assets', t: 'Assets', h: '#/assets', g: 2, ok: ae }, { k: 'import', t: 'Import', h: '#/import', g: 2, ok: ae }].filter(x => x.ok);
+};
+const reportItems = () => [...(S.mods.po ? [{ k: 'proc', t: 'Procurement', h: '#/po/reports', g: 1 }] : []), ...(S.mods.asset ? [{ k: 'asset', t: 'Assets', h: '#/report', g: 2 }] : [])];
+function openItem(it) { if (it.h) return go(it.h); SET.tab = it.k; if (location.hash === '#/settings') route(); else go('#/settings'); }
+function subBar(title, items, active) {
+  const bar = $('#subbar'); if (!bar) return;
+  if (items.length < 2) { bar.innerHTML = ''; return; }
+  let h = '', lg = null;
+  items.forEach(it => { if (lg !== null && it.g !== lg) h += '<span class="sbsep"></span>'; lg = it.g; h += `<button class="chip ${it.k === active ? 'on' : ''}" data-sk="${it.k}">${esc(it.t)}</button>`; });
+  bar.innerHTML = `<div class="sbar2"><b>${esc(title)}</b>${h}</div>`;
+  bar.onclick = e => { const b = e.target.closest('[data-sk]'); const it = b && items.find(x => x.k === b.dataset.sk); if (it) openItem(it); };
+}
+const SET_PO_KEYS = ['flow', 'masters', 'companies', 'check', 'signins'];
 function setNav() {
   if (S.navMod === 'shell') return; S.navMod = 'shell';
   $('#modname').textContent = S.mods.po ? 'Procurement' : 'Asset Manager';
   document.body.classList.add('hasside');
   $('#nav').innerHTML = '';
   const link = (k, t, po) => `<a href="#/${k}" data-v="${k}">${esc(t)}${po ? `<span class="sbd" data-b="${k}"></span>` : ''}</a>`;
-  const assetHtml = S.mods.asset ? '<div class="sg">Asset Manager</div>' + TABS[S.profile.role].filter(([k]) => !(S.mods.po && k === 'audit')).map(([k, t]) => link(k, t, false)).join('') : '';
+  const assetHtml = S.mods.asset ? '<div class="sg">Asset Manager</div>' + TABS[S.profile.role].filter(([k]) => !['report', 'settings'].includes(k) && !(S.mods.po && k === 'audit')).map(([k, t]) => link(k, t, false)).join('') : '';
+  const manage = '<div class="sg">Manage</div>' + link('reports', 'Reports', false) + (setItems().length ? '<a href="#/settings/home" data-v="settings">Settings</a>' : '');
   const grp = ([g, items]) => `<div class="sg">${esc(g)}</div>` + items.map(([k, t]) => link(k, t, true)).join('');
   let h = '';
-  if (S.mods.po) { const gs = PO_SIDE(S.poRole), wi = gs.findIndex(g => g[0] === 'Workflow'); h = gs.slice(0, wi + 1).map(grp).join('') + assetHtml + gs.slice(wi + 1).map(grp).join(''); }
-  else h = assetHtml;
+  if (S.mods.po) { const gs = PO_SIDE(S.poRole), wi = gs.findIndex(g => g[0] === 'Workflow'); h = gs.slice(0, wi + 1).map(grp).join('') + assetHtml + gs.slice(wi + 1).map(grp).join('') + manage; }
+  else h = assetHtml + manage;
   $('#side').innerHTML = h;
   if (S.mods.po) poSideCounts();
 }
@@ -224,10 +245,22 @@ async function route() {
   const parts = (location.hash || '').split('/');
   if (!parts[1] || parts[1] === 'home') return go(landing());
   setNav();
+  $('#subbar').innerHTML = '';
+  const hi = k => document.querySelectorAll('#side a').forEach(b => b.classList.toggle('on', b.dataset.v === k));
+  if (parts[1] === 'reports') return go(S.mods.po ? '#/po/reports' : '#/report');
+  if (parts[1] === 'settings' && parts[2] === 'home') { const it = setItems()[0]; if (!it) return go(landing()); if (it.h) return go(it.h); SET.tab = it.k; return go('#/settings'); }
+  if (parts[1] === 'users') {
+    if (!setItems().some(x => x.k === 'users')) return go(landing());
+    hi('settings'); subBar('Settings', setItems(), 'users');
+    try { await viewUsers(); } catch (e) { fail(e); }
+    return;
+  }
   if (parts[1] === 'po') {
     if (!S.mods.po) return go(landing());
-    const sub = parts[2] || 'dash', navKey = 'po/' + (PO_NAVKEY[sub] || sub);
-    document.querySelectorAll('#side a').forEach(b => b.classList.toggle('on', b.dataset.v === navKey));
+    const sub = parts[2] || 'dash';
+    if (sub === 'users') return go('#/users');
+    hi(sub === 'reports' ? 'reports' : SET_PO_KEYS.includes(sub) ? 'settings' : 'po/' + (PO_NAVKEY[sub] || sub));
+    if (sub === 'reports') subBar('Reports', reportItems(), 'proc'); else if (SET_PO_KEYS.includes(sub)) subBar('Settings', setItems(), sub);
     poSideCounts();
     try { await poRoute(parts.slice(2)); } catch (e) { fail(e); }
     return;
@@ -236,8 +269,9 @@ async function route() {
   const v = parts[1], arg = parts[2];
   if (v === 'settings' && S.lastV !== 'settings') TS.settings = mkTS();   // the structure tree always starts collapsed
   S.lastV = v;
-  const navKey = ['assets', 'asset', 'form', 'import', 'users', 'properties'].includes(v) && canEdit() ? 'settings' : v === 'auditroom' ? 'audit' : v;
-  document.querySelectorAll('#side a').forEach(b => b.classList.toggle('on', b.dataset.v === (navKey === 'audit' && S.mods.po ? 'audit' : navKey)));
+  const inSet = ['settings', 'assets', 'asset', 'form', 'import', 'properties'].includes(v) && canEdit();
+  hi(inSet ? 'settings' : v === 'report' ? 'reports' : v === 'auditroom' ? (S.mods.po ? 'audit' : 'audit') : v);
+  if (inSet) subBar('Settings', setItems(), v === 'settings' ? SET.tab : v === 'import' ? 'import' : 'assets'); else if (v === 'report') subBar('Reports', reportItems(), 'asset');
   try {
     if (v === 'summary') await viewSummary();
     else if (v === 'assets') await viewAssets();
@@ -251,13 +285,8 @@ async function route() {
     else if (v === 'report') await viewReport();
     else if (v === 'settings' && can('procurement', 'projects')) await viewSettings();
     else if (v === 'properties') go('#/assets');   // merged into the Assets tab
-    else if (v === 'users') { SET.tab = 'users'; go('#/settings'); return; }
     else view.innerHTML = '<p>Page not available for your role.</p>';
-    if (['assets', 'asset', 'form', 'import'].includes(v)) {
-      if (canEdit()) view.insertAdjacentHTML('afterbegin', sbar(v === 'import' ? 'import' : 'assets'));
-      else { view.insertAdjacentHTML('afterbegin', '<p><button class="btn sec" id="backbtn">&larr; Back</button></p>'); $('#backbtn').onclick = () => history.back(); }
-    }
-    wireSbar();
+    if (['assets', 'asset', 'form', 'import'].includes(v) && !canEdit()) { view.insertAdjacentHTML('afterbegin', '<p><button class="btn sec" id="backbtn">&larr; Back</button></p>'); $('#backbtn').onclick = () => history.back(); }
   } catch (e) { fail(e); }
 }
 
@@ -2014,16 +2043,6 @@ async function structList(box, reload) {
 }
 
 /* ---------- Settings ---------- */
-const SB_TABS = [['struct', 'Structure'], ['company', 'Company'], ['rtypes', 'Room types'], ['cats', 'Asset categories'], ['assets', 'Assets'], ['import', 'Import'], ['users', 'Users']];
-const sbar = active => canEdit() ? `<div class="card"><h2>Settings</h2><div class="chips">${SB_TABS.filter(t => t[0] !== 'users' || can('procurement')).map(t => `<button class="chip ${active === t[0] ? 'on' : ''}" data-sb="${t[0]}">${t[1]}</button>`).join('')}</div></div>` : '';
-function wireSbar() {
-  document.querySelectorAll('[data-sb]').forEach(b => b.onclick = () => {
-    const k = b.dataset.sb;
-    if (k === 'assets' || k === 'import') return go('#/' + k);
-    SET.tab = k;
-    if (location.hash === '#/settings') route(); else go('#/settings');
-  });
-}
 function resetList(o) { Object.assign(L, { page: 0, q: '', fp: '', ft: '', fs: '', fa: '', fd: '', fr: '', frn: '', fi: false }, o || {}); }
 const SET = { tab: 'struct', view: lsGet('am_struct_view', 'visual'), ltab: 'props', lprop: '' };
 const natSort = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
@@ -2031,9 +2050,8 @@ const natSort = (a, b) => String(a.name).localeCompare(String(b.name), undefined
 async function viewSettings() {
   const full = can('procurement');
   if (['props', 'floors', 'rooms'].includes(SET.tab)) SET.tab = 'struct';
-  if (SET.tab === 'users' && !full) SET.tab = 'struct';
-  view.innerHTML = sbar(SET.tab) + `<p class="mute" style="margin:0 4px 8px">Nothing is ever deleted here. Deactivate hides it everywhere; Reactivate brings it back. ${full ? '' : 'Company and property details can only be changed by Procurement.'}</p><div id="sbody"></div>`;
-  wireSbar();
+  if (!['struct', 'company', 'rtypes', 'cats'].includes(SET.tab)) SET.tab = 'struct';
+  view.innerHTML = `<p class="mute" style="margin:0 4px 8px">Nothing is ever deleted here. Deactivate hides it everywhere; Reactivate brings it back. ${full ? '' : 'Company and property details can only be changed by Procurement.'}</p><div id="sbody"></div>`;
   const body = $('#sbody');
   const reload = async () => { await loadMaster(); S.types = null; await viewSettings(); };
   try {
@@ -2041,7 +2059,6 @@ async function viewSettings() {
     else if (SET.tab === 'company') settingsCompany(body, full, reload);
     else if (SET.tab === 'rtypes') settingsRtypes(body, reload);
     else if (SET.tab === 'cats') settingsCats(body, reload);
-    else if (SET.tab === 'users') await settingsUsers(body, reload);
   } catch (e) { fail(e); }
 }
 
@@ -2115,9 +2132,14 @@ function settingsCats(body, reload) {
   body.querySelectorAll('a[data-it]').forEach(a => a.onclick = e => { e.preventDefault(); const [id, on] = a.dataset.it.split(':'); setActive('asset_items', id, on === '1', reload, 'this item').catch(fail); });
 }
 
-async function settingsUsers(body, reload) {
-  const { data: raw, error } = await sb.from('profiles').select('*').order('created_at'); if (error) throw error;
-  const data = raw.filter(u => u.role === 'pending' && !u.blocked).concat(raw.filter(u => u.role !== 'pending' || u.blocked));
+/* ---------- Users: one list, both roles (Asset Manager and PO / WO) ---------- */
+async function viewUsers() {
+  const ap = S.mods.asset && can('procurement'), pa = S.mods.po && poCan('admin');
+  let data;
+  if (pa) { const { data: d, error } = await sb.rpc('po_users_all'); if (error) throw error; data = d || []; }
+  else { const { data: raw, error } = await sb.from('profiles').select('*').order('created_at'); if (error) throw error; data = raw.map(u => ({ ...u, asset_role: u.role })); }
+  data = data.filter(u => u.asset_role === 'pending' && !u.blocked && !u.po_role).concat(data.filter(u => !(u.asset_role === 'pending' && !u.blocked && !u.po_role)));
+  const reload = () => viewUsers().catch(fail);
   const call = async (payload, okMsg) => {
     const { data: res, error: er } = await sb.functions.invoke('admin-users', { body: payload });
     let msg = res && res.error;
@@ -2125,38 +2147,48 @@ async function settingsUsers(body, reload) {
     if (msg) throw new Error(msg);
     toast(okMsg);
   };
-  body.innerHTML = `<div class="card">${pageHead('Users', addBtn('uadd', '+ Add user'))}
-    <p class="mute" style="margin-top:0">You create the login here and tell the person their email and temporary password. There is no sign-up on the login page.</p>
-    <div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Access</th><th></th></tr></thead><tbody>
+  const aLabel = r => r === 'pending' ? (S.mods.po ? 'No Asset Manager access' : 'Waiting for approval') : ROLE_LABEL[r] || r;
+  const me = u => u.id === S.profile.id;
+  view.innerHTML = `<div class="card">${pageHead('Users', (ap ? addBtn('uadd', '+ Add user') : '') + (pa ? '<button class="btn red" id="pclr">Remove demo documents</button>' : ''))}
+    <p class="mute" style="margin-top:0">One list for both: the Asset Manager role and the PO / WO role of each person. ${ap ? 'You create the login here and tell the person their email and temporary password. There is no sign-up on the login page.' : ''}</p>
+    <div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Asset Manager role</th>${S.mods.po ? '<th>PO / WO role</th>' : ''}<th>Access</th><th></th></tr></thead><tbody>
     ${data.map(u => `<tr class="${u.blocked ? 'off' : ''}"><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td>
-      <td><select data-u="${u.id}" ${u.id === S.profile.id ? 'disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select></td>
-      <td>${u.blocked ? '<span class="badge damaged">Blocked</span>' : u.role === 'pending' ? '<span class="badge repairable">Waiting</span>' : '<span class="badge working">Active</span>'}</td>
-      <td class="num">${u.id === S.profile.id ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-en="${u.id}">Edit name</button> <button class="btn sec sm" data-pw="${u.id}">Set password</button> <button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button>`}</td></tr>`).join('')}
-    </tbody></table></div></div>`;
-  $('#uadd').onclick = () => modal({
+      <td>${ap ? `<select data-u="${u.id}" ${me(u) ? 'disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}" ${r === u.asset_role ? 'selected' : ''}>${esc(aLabel(r))}</option>`).join('')}</select>` : esc(aLabel(u.asset_role))}</td>
+      ${S.mods.po ? `<td>${pa ? `<select data-po="${u.id}"><option value="">No access</option>${Object.entries(PO_ROLE_LABEL).map(([k, t]) => `<option value="${k}" ${u.po_role === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : esc(PO_ROLE_LABEL[u.po_role] || 'No access')}</td>` : ''}
+      <td>${u.blocked ? '<span class="badge damaged">Blocked</span>' : u.asset_role === 'pending' && !u.po_role ? '<span class="badge repairable">Waiting</span>' : '<span class="badge working">Active</span>'}</td>
+      <td class="num">${!ap ? '' : me(u) ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-en="${u.id}">Edit name</button> <button class="btn sec sm" data-pw="${u.id}">Set password</button> <button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button>`}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${S.mods.po ? '<p class="mute"><b>PO / WO roles</b> - User: create and edit own drafts, view everything. Procurement: also issue, amend, edit masters. Admin: also users, approval settings, void.</p>' : ''}</div>`;
+  if (pa) $('#pclr').onclick = async () => { if (!(await confirmBox('Remove all demo (test) documents and their certificates? Real documents are not touched.', 'Remove demo documents'))) return; const { data: n, error: er } = await sb.rpc('po_clear_test'); if (er) return fail(er); toast(n + ' demo documents removed'); };
+  if (ap) $('#uadd').onclick = () => modal({
     title: 'Add user', save: 'Create user', after: reload,
     body: `<div class="row"><div><label>Name</label><input id="mun" autocomplete="off"></div><div><label>Email</label><input id="mue" type="email" autocomplete="off"></div>
-      <div><label>Role</label><select id="mur">${['projects', 'auditor', 'procurement'].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}</select></div>
+      <div><label>Asset Manager role</label><select id="mur">${['projects', 'auditor', 'procurement'].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}${S.mods.po ? '<option value="pending">No Asset Manager access</option>' : ''}</select></div>
+      ${pa ? `<div><label>PO / WO role</label><select id="mupo"><option value="">No access</option>${Object.entries(PO_ROLE_LABEL).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></div>` : ''}
       <div><label>Temporary password (min 8 characters)</label><input id="mup" type="text" autocomplete="off"></div></div>`,
     onSave: async () => {
-      const p = { action: 'create', full_name: mval('mun'), email: mval('mue'), role: $('#mur').value, password: $('#mup').value };
+      const role = $('#mur').value, p = { action: 'create', full_name: mval('mun'), email: mval('mue'), role: role === 'pending' ? 'auditor' : role, password: $('#mup').value };
       if (!p.full_name || !p.email || p.password.length < 8) throw new Error('Enter name, email and a password of at least 8 characters');
       await call(p, 'User created. Share the email and temporary password with them.');
+      const { data: pf } = await sb.from('profiles').select('id').ilike('email', p.email).maybeSingle();
+      if (pf && role === 'pending') { const { error: er } = await sb.from('profiles').update({ role: 'pending' }).eq('id', pf.id); if (er) throw er; }
+      if (pf && pa && $('#mupo') && $('#mupo').value) { const { error: er } = await sb.rpc('po_set_role', { p_user: pf.id, p_role: $('#mupo').value }); if (er) throw er; }
     }
   });
-  body.querySelectorAll('select[data-u]').forEach(sel => sel.onchange = async () => {
-    const { error: er } = await sb.from('profiles').update({ role: sel.value }).eq('id', sel.dataset.u);
-    if (er) fail(er); else { toast('Role updated'); reload(); }
-  });
-  body.querySelectorAll('[data-blk]').forEach(b => b.onclick = async () => {
+  view.onchange = async e => {
+    const s = e.target.closest('select[data-u], select[data-po]'); if (!s) return;
+    if (s.dataset.u) { const { error: er } = await sb.from('profiles').update({ role: s.value }).eq('id', s.dataset.u); if (er) { fail(er); return reload(); } toast('Asset Manager role saved'); }
+    else { const { error: er } = await sb.rpc('po_set_role', { p_user: s.dataset.po, p_role: s.value || null }); if (er) { fail(er); return reload(); } toast('PO / WO role saved'); }
+  };
+  view.querySelectorAll('[data-blk]').forEach(b => b.onclick = async () => {
     const [id, on] = b.dataset.blk.split(':');
     if (on === '1' && !(await confirmBox('Block this user? They will not be able to sign in or see any data. Their history stays.', 'Block'))) return;
     const { error: er } = await sb.from('profiles').update({ blocked: on === '1' }).eq('id', id);
     if (er) fail(er); else { toast(on === '1' ? 'User blocked' : 'User unblocked'); reload(); }
   });
-  body.querySelectorAll('[data-en]').forEach(b => b.onclick = () => { const u = data.find(x => x.id === b.dataset.en); modal({ title: 'Edit name', after: reload, body: `<label>Full name</label><input id="men" value="${esc(u.full_name)}"><p class="mute">${esc(u.email)}</p>`,
+  view.querySelectorAll('[data-en]').forEach(b => b.onclick = () => { const u = data.find(x => x.id === b.dataset.en); modal({ title: 'Edit name', after: reload, body: `<label>Full name</label><input id="men" value="${esc(u.full_name)}"><p class="mute">${esc(u.email)}</p>`,
     onSave: async () => { const n = mval('men'); if (!n) throw new Error('Type a name'); const { error: er } = await sb.from('profiles').update({ full_name: n }).eq('id', u.id); if (er) throw er; toast('Saved'); } }); });
-  body.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => modal({
+  view.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => modal({
     title: 'Set password', save: 'Change password',
     body: '<label>New temporary password (min 8 characters)</label><input id="mpw" type="text" autocomplete="off">',
     onSave: async () => {

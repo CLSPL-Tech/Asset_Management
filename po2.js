@@ -1,16 +1,14 @@
 /* PO / WO module - part 2: router, advance certificate, reports, dashboard, masters (with import) and users. */
 /* Left sidebar of the PO module: [key, label, roles allowed or null for all, group] */
 const PO_SIDE = r => {
-  const proc = r !== 'user', adm = r === 'admin';
   const g = [
     ['Overview', [['po/dash', 'Dashboard'], ['po/inbox', 'My approvals']]],
     ['Workflow', [['po/indents', '1. Indent'], ['po/rfqs', '2. Source'], ['po/docs', '3. Procure (PO / WO)'], ['po/receipts', '4. Receive'], ['po/invoices', '5. Pay'], ['po/installs', '6. Install'],
       ...(S.mods && S.mods.asset ? [['audit', '7. Audit (Asset Manager)']] : []), ['po/discards', '8. Discard']]],
-    ['Insight', [['po/reports', 'Reports']]],
-    ...(proc ? [['Setup', [['po/masters', 'Masters'], ['po/companies', 'Companies'], ...(adm ? [['po/flow', 'Approval settings'], ['po/users', 'Users'], ['po/check', 'Data check'], ['po/signins', 'Sign-ins']] : [])]]] : [])];
+  ];
   return g;
 };
-const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', indent: 'indents', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', install: 'installs', discard: 'discards' };
+const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', indent: 'indents', indentprint: 'indents', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', install: 'installs', discard: 'discards' };
 async function poRoute(a) {
   if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
   const [p, x, y] = a, proc = poCan('procurement', 'admin');
@@ -23,6 +21,7 @@ async function poRoute(a) {
   if (p === 'inbox') return poInbox();
   if (p === 'indents') return poIndents();
   if (p === 'indent') return poIndent(x);
+  if (p === 'indentprint') return poIndentPrint(x);
   if (p === 'rfqs') return poRfqs();
   if (p === 'rfq') return poRfq(x);
   if (p === 'receipts') return poReceipts();
@@ -38,7 +37,7 @@ async function poRoute(a) {
   if (p === 'flow' && poCan('admin')) return poFlowSettings();
   if (p === 'check' && poCan('admin')) return poDataCheck();
   if (p === 'signins' && poCan('admin')) return poSignIns();
-  if (p === 'users' && poCan('admin')) return poUsers();
+  if (p === 'users') return go('#/users');
   view.innerHTML = '<p>Page not available for your role.</p>';
 }
 async function poHomeCounts() {
@@ -162,7 +161,13 @@ async function poDash() {
     Object.assign(PDASH, { from: $('#df').value, to: $('#dt').value, vend: $('#dv').value, proj: $('#dp').value });
     const { data: r, error } = await sb.rpc('po_dashboard', { p_from: PDASH.from || null, p_to: PDASH.to || null, p_vendor: PDASH.vend || null, p_project: PDASH.proj || null }); if (error) throw error;
     const tv = r.top_vendors || [], tp = r.top_projects || [];
-    $('#dres').innerHTML = `<p class="mute">Spend counts the latest issued version of each PO / WO.</p>
+    const ds = await rpc('po_dash_status', { p_project: PDASH.proj || null });
+    const tiles = [['quotation', 'Quotation', '#/po/rfqs'], ['order_pending', 'Order pending', '#/po/indents'], ['order_approval', 'Order approval pending', '#/po/docs', 'submitted'], ['cert_pending', 'Payment certificate pending', '#/po/invoices'],
+      ['pay_pending', 'Payment pending', '#/po/invoices'], ['delivery_pending', 'Delivery pending', '#/po/receipts'], ['install_pending', 'Installation pending', '#/po/installs']];
+    const cx = [['CAPEX', Number(ds.capex), '#B5532D'], ['OPEX', Number(ds.opex), '#111111'], ...(Number(ds.other_exp) ? [['Not set', Number(ds.other_exp), '#9a8f7d']] : [])];
+    $('#dres').innerHTML = `<div class="stats">${tiles.map(t => `<div class="stat clk" data-go="${t[2]}" data-st="${t[3] || ''}"><b>${ds[t[0]]}</b><span>${t[1]}</span></div>`).join('')}</div>
+      <div class="card"><h3 style="margin-top:0">CAPEX vs OPEX</h3>${hbars(cx.map(c => ({ label: c[0], segs: [[c[1], c[2], c[0]]], note: poShort(c[1]) })))}</div>
+      <p class="mute">Spend counts the latest issued version of each PO / WO.</p>
       <div class="stats"><div class="stat"><b>${poShort(r.spend)}</b><span>Total spend</span></div><div class="stat"><b>${r.docs}</b><span>Documents</span></div><div class="stat"><b>${r.vendors}</b><span>Vendors</span></div><div class="stat"><b>${r.projects}</b><span>Projects</span></div><div class="stat"><b>${r.concentration}%</b><span>Top 5 vendor share</span></div>
       <div class="stat clk" id="dd"><b>${r.drafts}</b><span>Drafts</span></div><div class="stat clk" id="da"><b>${r.awaiting_issue}</b><span>Approved, to issue</span></div></div>
       <div class="grid2"><div class="card"><h3 style="margin-top:0">Monthly spend</h3>${vbars((r.monthly || []).map(m => ({ label: m.month, value: Number(m.amount) })))}</div>
@@ -170,7 +175,7 @@ async function poDash() {
       <div class="card"><h3 style="margin-top:0">Top vendors</h3>${tv.length ? hbars(tv.map(v => ({ label: v.name, segs: [[Number(v.amount), '#B5532D', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div>
       <div class="card"><h3 style="margin-top:0">Top projects</h3>${tp.length ? hbars(tp.map(v => ({ label: v.name, segs: [[Number(v.amount), '#111111', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div></div>
       <div class="card"><h3 style="margin-top:0">High value documents (Rs. 10 lakh and above)</h3>${(r.high_value || []).length ? `<div class="tw"><table><thead><tr><th>Number</th><th>Vendor</th><th>Project</th><th class="num">Amount</th></tr></thead><tbody>${r.high_value.map(h => `<tr class="clk" data-id="${h.id}"><td>${esc(h.base_no)}-A${h.amend_no}</td><td>${esc(h.vendor)}</td><td>${esc(h.project)}</td><td class="num">${poMoney0(h.amount)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">None.</p>'}</div>`;
-    $('#dres').onclick = e => { const tr = e.target.closest('tr.clk'); if (tr) go('#/po/doc/' + tr.dataset.id); };
+    $('#dres').onclick = e => { const tl = e.target.closest('.stat[data-go]'); if (tl) { if (tl.dataset.st) Object.assign(PL, { st: tl.dataset.st, page: 0, latest: true }); return go(tl.dataset.go); } const tr = e.target.closest('tr.clk'); if (tr) go('#/po/doc/' + tr.dataset.id); };
     $('#dd').onclick = () => { Object.assign(PL, { st: 'draft', page: 0, latest: true }); go('#/po/docs'); }; $('#da').onclick = () => { Object.assign(PL, { st: 'approved', page: 0, latest: true }); go('#/po/docs'); };
   };
   ['df', 'dt', 'dv', 'dp'].forEach(id => { $('#' + id).onchange = () => load().catch(fail); });
@@ -311,15 +316,3 @@ function poParseRows(cfg, raw) {
   return { rows: [...seen.values()], skipped, dups };
 }
 
-/* ---------- users (admin) ---------- */
-async function poUsers() {
-  const { data, error } = await sb.rpc('po_users'); if (error) throw error;
-  view.innerHTML = pageHead('PO / WO users', '<button class="btn red" id="pclr">Remove demo documents</button>') + `<div class="card"><p class="mute">Roles for PO / WO only. Asset Manager roles are set in Asset Manager &gt; Settings &gt; Users.</p><div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Asset Manager role</th><th>PO / WO role</th></tr></thead><tbody>${(data || []).map(u => `<tr><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td><td>${esc(ROLE_LABEL[u.asset_role] || u.asset_role)}</td><td><select data-u="${u.id}"><option value="">No access</option>${Object.entries(PO_ROLE_LABEL).map(([k, t]) => `<option value="${k}" ${u.po_role === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div>
-    <p class="mute"><b>User</b>: create and edit own drafts, view everything. <b>Procurement</b>: also approve, issue, amend, edit masters. <b>Admin</b>: also users, void, default signatories.</p></div>`;
-  view.onchange = async e => {
-    const s = e.target.closest('select[data-u]'); if (!s) return;
-    const { error: er } = await sb.rpc('po_set_role', { p_user: s.dataset.u, p_role: s.value || null });
-    if (er) { fail(er); return poUsers(); } toast('Saved');
-  };
-  $('#pclr').onclick = async () => { if (!(await confirmBox('Remove all demo (test) documents and their certificates? Real documents are not touched.', 'Remove demo documents'))) return; const { data: n, error: er } = await sb.rpc('po_clear_test'); if (er) return fail(er); toast(n + ' demo documents removed'); };
-}
