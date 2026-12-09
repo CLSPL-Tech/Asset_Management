@@ -220,18 +220,17 @@ async function poCompanies() {
   await poLoad();
   const { data, error } = await sb.from('po_companies').select('*').order('name'); if (error) throw error;
   const canEdit = poCan('procurement', 'admin');
-  view.innerHTML = `${pageHead('Companies', canEdit ? '<button class="btn" id="cnew">+ New company</button>' : '')}<p class="mute">The billing company printed on a PO / WO (name, GSTIN, PAN, address). Each property points to one company.</p>
-    <div class="tw"><table><thead><tr><th>Name</th><th>Branch</th><th>State</th><th>GSTIN</th><th>PAN</th><th>Active</th></tr></thead><tbody>${(data || []).map(c => `<tr class="clk ${c.active ? '' : 'off'}" data-id="${c.id}"><td><b>${esc(c.name)}</b></td><td>${esc(c.branch)}</td><td>${esc(c.state)}</td><td>${esc(c.gstin)}</td><td>${esc(c.pan)}</td><td>${c.active ? 'Yes' : 'No'}</td></tr>`).join('') || '<tr><td colspan="6" class="mute">None yet.</td></tr>'}</tbody></table></div>`;
-  view.insertAdjacentHTML('afterbegin', mastersStrip('companies'));
-  const form = c => modal({ title: c ? 'Edit company' : 'New company', body: `<label>Company name *</label><input id="cn" value="${esc(c && c.name)}"><label>Branch</label><input id="cb" value="${esc(c && c.branch)}"><label>State</label><input id="cs" value="${esc(c && c.state)}">
+  view.innerHTML = `${mastersStrip('company')}<p class="mute" style="margin:0 4px 8px">Nothing is ever deleted here. Deactivate hides it everywhere; Reactivate brings it back.</p>${pageHead('Companies', canEdit ? '<button class="btn" id="cnew">+ Add company</button>' : '')}<p class="mute">One list of companies. A company is chosen on an indent as the billing company and its name, GSTIN, PAN and address are printed on the order. The default company supplies the heading printed on QR labels.</p>
+    <div class="tw"><table><thead><tr><th>Name</th><th>Branch</th><th>State</th><th>GSTIN</th><th>PAN</th><th>QR label heading</th><th>Default</th><th>Active</th></tr></thead><tbody>${(data || []).map(c => `<tr class="clk ${c.active ? '' : 'off'}" data-id="${c.id}"><td><b>${esc(c.name)}</b></td><td>${esc(c.branch)}</td><td>${esc(c.state)}</td><td>${esc(c.gstin)}</td><td>${esc(c.pan)}</td><td>${esc(c.label_title)}</td><td>${c.is_default ? '<span class="badge working">Default</span>' : ''}</td><td>${c.active ? 'Yes' : 'No'}</td></tr>`).join('') || '<tr><td colspan="8" class="mute">No companies yet.</td></tr>'}</tbody></table></div>`;
+  const form = c => modal({ title: c ? 'Edit company' : 'Add company', body: `<label>Company name *</label><input id="cn" value="${esc(c && c.name)}"><label>Branch</label><input id="cb" value="${esc(c && c.branch)}"><label>State</label><input id="cs" value="${esc(c && c.state)}">
     <label>GSTIN</label><input id="cg" value="${esc(c && c.gstin)}"><label>PAN</label><input id="cp" value="${esc(c && c.pan)}"><label>Address</label><textarea id="ca" rows="3">${esc(c && c.address)}</textarea>
+    <label>Heading printed on QR labels</label><input id="cl" value="${esc(c && c.label_title)}" placeholder="CLSPL Asset">
+    <label class="chk"><input type="checkbox" id="cdef" ${c && c.is_default ? 'checked' : ''}> Default company (its heading is used on QR labels)</label>
     ${c ? `<label class="chk"><input type="checkbox" id="cact" ${c.active ? 'checked' : ''}> Active</label>` : ''}`, save: 'Save',
     onSave: async () => {
       if (!mval('cn')) throw new Error('Enter the company name.');
-      const row = { name: mval('cn'), branch: mval('cb') || null, state: mval('cs') || null, gstin: mval('cg').toUpperCase() || null, pan: mval('cp').toUpperCase() || null, address: mval('ca') || null };
-      if (c) row.active = $('#cact').checked;
-      const r = c ? await sb.from('po_companies').update(row).eq('id', c.id) : await sb.from('po_companies').insert(row); if (r.error) throw r.error;
-    }, after: () => { toast('Saved'); poCompanies().catch(fail); } });
+      await rpc('company_save', { p_id: c ? c.id : null, p_row: { name: mval('cn'), branch: mval('cb'), state: mval('cs'), gstin: mval('cg'), pan: mval('cp'), address: mval('ca'), label_title: mval('cl'), is_default: $('#cdef').checked, active: c ? $('#cact').checked : true } });
+    }, after: async () => { toast('Saved'); if (typeof loadMaster === 'function') await loadMaster().catch(() => { }); PO.loaded = false; poCompanies().catch(fail); } });
   on3('cnew', async () => form(null));
   view.onclick = e => { const tr = e.target.closest('tr.clk'); if (tr && canEdit) form((data || []).find(x => x.id === tr.dataset.id)); };
 }
