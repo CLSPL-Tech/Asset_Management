@@ -218,6 +218,7 @@ async function poCompanies() {
   const canEdit = poCan('procurement', 'admin');
   view.innerHTML = `${pageHead('Companies', canEdit ? '<button class="btn" id="cnew">+ New company</button>' : '')}<p class="mute">The billing company printed on a PO / WO (name, GSTIN, PAN, address). Each property points to one company.</p>
     <div class="tw"><table><thead><tr><th>Name</th><th>Branch</th><th>State</th><th>GSTIN</th><th>PAN</th><th>Active</th></tr></thead><tbody>${(data || []).map(c => `<tr class="clk ${c.active ? '' : 'off'}" data-id="${c.id}"><td><b>${esc(c.name)}</b></td><td>${esc(c.branch)}</td><td>${esc(c.state)}</td><td>${esc(c.gstin)}</td><td>${esc(c.pan)}</td><td>${c.active ? 'Yes' : 'No'}</td></tr>`).join('') || '<tr><td colspan="6" class="mute">None yet.</td></tr>'}</tbody></table></div>`;
+  view.insertAdjacentHTML('afterbegin', mastersStrip('companies'));
   const form = c => modal({ title: c ? 'Edit company' : 'New company', body: `<label>Company name *</label><input id="cn" value="${esc(c && c.name)}"><label>Branch</label><input id="cb" value="${esc(c && c.branch)}"><label>State</label><input id="cs" value="${esc(c && c.state)}">
     <label>GSTIN</label><input id="cg" value="${esc(c && c.gstin)}"><label>PAN</label><input id="cp" value="${esc(c && c.pan)}"><label>Address</label><textarea id="ca" rows="3">${esc(c && c.address)}</textarea>
     ${c ? `<label class="chk"><input type="checkbox" id="cact" ${c.active ? 'checked' : ''}> Active</label>` : ''}`, save: 'Save',
@@ -237,11 +238,6 @@ async function poDataCheck() {
   const bad = rows.filter(r => r.count > 0).length;
   view.innerHTML = `${pageHead('Data check')}<p class="mute">Read-only checks on the procurement data. ${bad ? `${bad} need attention.` : 'Everything looks clean.'}</p>
     <div class="tw"><table><thead><tr><th>Check</th><th class="num">Found</th><th>Examples</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.check)}</td><td class="num">${r.count > 0 ? `<b class="err">${r.count}</b>` : '0'}</td><td>${esc(r.detail || '')}</td></tr>`).join('')}</tbody></table></div>`;
-}
-async function poSignIns() {
-  const rows = await rpc('po_sign_ins');
-  view.innerHTML = `${pageHead('Sign-ins')}<p class="mute">Last sign-in of each person with an account.</p>
-    <div class="tw"><table><thead><tr><th>Person</th><th>Email</th><th>PO / WO role</th><th>Last sign-in</th><th>Created</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.full_name)}</b></td><td>${esc(r.email)}</td><td>${esc(r.po_role || '-')}</td><td>${r.last_sign_in ? esc(fmtWhen(r.last_sign_in)) : 'never'}</td><td>${esc(fmtWhen(r.created))}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
 /* ---------- vendor onboarding ---------- */

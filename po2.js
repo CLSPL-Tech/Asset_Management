@@ -39,7 +39,6 @@ async function poRoute(a) {
   if (p === 'companies' && proc) return poCompanies();
   if (p === 'flow' && poCan('admin')) return poFlowSettings();
   if (p === 'check' && poCan('admin')) return poDataCheck();
-  if (p === 'signins' && poCan('admin')) return poSignIns();
   if (p === 'users') return go('#/users');
   view.innerHTML = '<p>Page not available for your role.</p>';
 }
@@ -190,7 +189,7 @@ const PMS = {
   vendors: { title: 'Vendors', table: 'po_vendors', list: () => PO.vendors, cols: [['code', 'Vendor ID'], ['name', 'Name'], ['gstin', 'GSTIN'], ['state', 'State'], ['contact', 'Contact'], ['phone', 'Phone'], ['onboarding_status', 'Onboarding']], conflict: 'name',
     fields: [['name', 'Name', 'text', 1], ['code', 'Vendor ID'], ['payment_terms', 'Payment terms'], ['gstin', 'GSTIN (NA if none)'], ['pan', 'PAN'], ['state', 'State'], ['contact', 'Contact person'], ['phone', 'Phone'], ['email', 'Email'], ['address', 'Address', 'area']],
     map: { code: ['vendor code', 'code'], name: ['vendor name', 'name'], state: ['state'], gstin: ['gst number', 'gstin', 'gst no'], contact: ['contact person', 'contact'], phone: ['phone', 'mobile'], email: ['mail id', 'email'], address: ['full address', 'address'], pan: ['pan no', 'pan'] }, req: ['name'] },
-  items: { title: 'Items', table: 'po_items', list: () => PO.items, cols: [['code', 'Code'], ['name', 'Name'], ['category', 'Category'], ['size', 'Size'], ['make', 'Make'], ['warranty', 'Warranty'], ['hsn', 'HSN/SAC'], ['unit', 'Unit'], ['gst', 'GST %']], conflict: 'code',
+  items: { title: 'Items', table: 'po_items', list: () => PO.items.map(i => ({ ...i, asset_label: i.is_asset ? (((S.allCats || []).find(c => c.id === i.asset_category_id) || {}).name || 'Asset') + (i.movable === false ? ' (fixed)' : '') : '' })), cols: [['code', 'Code'], ['name', 'Name'], ['category', 'Category'], ['asset_label', 'Asset type'], ['size', 'Size'], ['make', 'Make'], ['warranty', 'Warranty'], ['hsn', 'HSN/SAC'], ['unit', 'Unit'], ['gst', 'GST %']], conflict: 'code',
     fields: [['code', 'Item code', 'text', 1], ['name', 'Name', 'text', 1], ['category', 'Category'], ['size', 'Size'], ['make', 'Make / brand'], ['warranty', 'Warranty (for example 1 year)'], ['hsn', 'HSN / SAC'], ['unit', 'Unit'], ['gst', 'GST %', 'number'], ['specification', 'Specification', 'area'], ['description', 'Description', 'area']],
     map: { code: ['item code', 'code'], category: ['gift items', 'category'], name: ['item name', 'name'], description: ['item description', 'description'], hsn: ['hsn/sac', 'hsn', 'hsn code'], unit: ['unit', 'uom'], gst: ['gst', 'gst %', 'gst%'], size: ['size'], make: ['make', 'brand'], warranty: ['warranty'], specification: ['specification', 'specs', 'spec'] }, req: ['code', 'name'] },
   projects: { title: 'Projects', table: 'po_projects', list: () => PO.projects, cols: [['code', 'Code'], ['name', 'Name'], ['company_name', 'Company'], ['gstin', 'GSTIN'], ['state', 'State'], ['incharge', 'In-charge']], conflict: 'name',
@@ -200,9 +199,8 @@ const PMS = {
 const PMT = { tab: 'vendors', q: '', page: 0, off: false };
 const PM_TABS = [['vendors', 'Vendors'], ['items', 'Items'], ['projects', 'Projects'], ['terms', 'Terms'], ['settings', 'Settings']];
 async function poMasters(tab) {
-  await poLoad(); if (tab) PMT.tab = tab; if (!PM_TABS.some(t => t[0] === PMT.tab)) PMT.tab = 'vendors';
-  view.innerHTML = pageHead('Masters', '') + `<div class="tabs2">${PM_TABS.map(([k, t]) => `<button class="chip ${PMT.tab === k ? 'on' : ''}" data-t="${k}">${t}</button>`).join('')}</div><div id="pmb"></div>`;
-  $('.tabs2').onclick = e => { const b = e.target.closest('button'); if (b) { PMT.tab = b.dataset.t; PMT.q = ''; PMT.page = 0; poMasters(); } };
+  await poLoad(); if (tab && tab !== PMT.tab) { PMT.q = ''; PMT.page = 0; } if (tab) PMT.tab = tab; if (!PM_TABS.some(t => t[0] === PMT.tab)) PMT.tab = 'vendors';
+  view.innerHTML = mastersStrip(PMT.tab) + '<div id="pmb"></div>';
   if (PMT.tab === 'terms') return poTermsMaster($('#pmb'));
   if (PMT.tab === 'settings') return poSettingsMaster($('#pmb'));
   poMasterList($('#pmb'));
@@ -230,14 +228,18 @@ function poMasterList(box) {
 function poMasterForm(cfg, row, redraw) {
   const isProj = cfg.table === 'po_projects';
   const coPick = isProj ? `<label>Billing company (fills the company fields below)</label><select id="mf_company"><option value="">Not linked</option>${(PO.companies || []).filter(c => c.active || (row && row.company_id === c.id)).map(c => `<option value="${c.id}" ${row && row.company_id === c.id ? 'selected' : ''}>${esc(c.name)}${c.branch ? ' - ' + esc(c.branch) : ''}${c.gstin ? ' (' + esc(c.gstin) + ')' : ''}</option>`).join('')}</select>` : '';
+  const isItem = cfg.table === 'po_items', cats = (S.allCats || []).filter(c => c.active || (row && row.asset_category_id === c.id));
+  const assetPick = isItem && S.mods.asset ? `<h3 style="margin:14px 0 4px">Asset tracking</h3><label class="chk"><input type="checkbox" id="mf_isasset" ${row && row.is_asset ? 'checked' : ''}> Track as an asset (gets a QR tag when installed)</label><div class="row"><div><label>Asset category</label><select id="mf_acat"><option value="">Choose...</option>${cats.map(c => `<option value="${c.id}" ${row && row.asset_category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div><div><label>Class</label><select id="mf_mov"><option value="1" ${!row || row.movable !== false ? 'selected' : ''}>Movable</option><option value="0" ${row && row.movable === false ? 'selected' : ''}>Non-movable</option></select></div></div>` : '';
   const body = coPick + cfg.fields.map(([k, label, type, req]) => type === 'area' ? `<label>${label}</label><textarea id="mf_${k}" rows="2">${esc(row && row[k])}</textarea>` : `<label>${label}${req ? ' *' : ''}</label><input id="mf_${k}" ${type === 'number' ? 'type="number" step="any"' : ''} value="${esc(row && row[k])}">`).join('');
-  modal({ title: (row ? 'Edit ' : 'Add ') + cfg.title.replace(/s$/, '').toLowerCase(), body, wide: true,
+  const bodyAll = body + assetPick;
+  modal({ title: (row ? 'Edit ' : 'Add ') + cfg.title.replace(/s$/, '').toLowerCase(), body: bodyAll, wide: true,
     init: () => { const cs = $('#mf_company'); if (cs) cs.onchange = () => { const c = (PO.companies || []).find(x => x.id === cs.value); if (!c) return; [['company_name', c.name], ['gstin', c.gstin], ['pan', c.pan], ['state', c.state]].forEach(([k, v]) => { const el = $('#mf_' + k); if (el && v) el.value = v; }); } },
     onSave: async () => {
     const rec = {}; cfg.fields.forEach(([k, l, type, req]) => { let v = mval('mf_' + k); if (req && !v) throw new Error(l + ' is required.'); rec[k] = v === '' ? null : (type === 'number' ? Number(v) : v); });
     if (cfg.table === 'po_projects' && rec.code) rec.code = rec.code.toUpperCase().replace(/\s+/g, '');
     if (isProj) rec.company_id = mval('mf_company') || null;
     if (cfg.table === 'po_items' && rec.gst == null) rec.gst = 18;
+    if (isItem && S.mods.asset) { rec.is_asset = !!($('#mf_isasset') || {}).checked; rec.asset_category_id = mval('mf_acat') || null; rec.movable = mval('mf_mov') !== '0'; if (rec.is_asset && !rec.asset_category_id) throw new Error('Choose the asset category for an item tracked as an asset.'); }
     const { error } = row ? await sb.from(cfg.table).update(rec).eq('id', row.id) : await sb.from(cfg.table).insert(rec);
     if (error) throw new Error(/duplicate key/i.test(error.message) ? 'That name or code already exists.' : error.message);
   }, after: async () => { await poLoad(true); redraw(); } });
