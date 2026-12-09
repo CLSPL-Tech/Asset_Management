@@ -11,7 +11,7 @@ async function poFilesBox(entity, id, canAdd) {
   box.onclick = async e => {
     const v = e.target.closest('[data-fview]'), d = e.target.closest('[data-fdel]');
     try {
-      if (v) { e.preventDefault(); const w = window.open('', '_blank'); const r = await sb.storage.from('po-files').createSignedUrl(v.dataset.fview, 300); if (r.error) { if (w) w.close(); throw r.error; } w.location = r.data.signedUrl; }
+      if (v) { e.preventDefault(); if (/^https?:/.test(v.dataset.fview)) { window.open(v.dataset.fview, '_blank', 'noopener'); return; } const w = window.open('', '_blank'); const r = await sb.storage.from('po-files').createSignedUrl(v.dataset.fview, 300); if (r.error) { if (w) w.close(); throw r.error; } w.location = r.data.signedUrl; }
       if (d) { await rpc('po_file_remove', { p_id: d.dataset.fdel }); toast('Removed'); poFilesBox(entity, id, canAdd); }
     } catch (er) { fail(er); }
   };
@@ -104,6 +104,7 @@ async function poInvoiceRA(id) {
     return `<div class="card"><h3 style="margin-top:0">Final payment certificate</h3><div class="trow"><span>Taxable</span><b>${m(d.taxable)}</b></div><div class="trow"><span>GST</span><b>${m(d.gst)}</b></div><div class="trow"><span>Less deduction</span><b>- ${m(d.other_amt)}</b></div><div class="trow grand"><span>Final amount payable</span><b>${m(d.total)}</b></div></div>`;
   };
   const acts = [];
+  if (!isNew) acts.push('<button class="btn sec" id="rprint">Print / Save as PDF</button>');
   if (edit) acts.push(`<button class="btn sec" id="rsave">Save</button>${isNew ? '' : '<button class="btn" id="rsub">Submit for approval</button>'}`);
   if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid', 'paid'].includes(d.status) && !d.handed_at) acts.push('<button class="btn sec" id="rhand">Send to Accounts</button>');
   if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push('<button class="btn" id="rpay">Record payment</button>');
@@ -147,6 +148,7 @@ async function poInvoiceRA(id) {
     if (!isWO) { h.taxable = numv(mval('rtx')); h.gst = numv(mval('rgs')); }
     return rpc('invoice_save_final', { p_id: isNew ? null : d.id, p_doc: docIdNow, p_head: h });
   };
+  on3('rprint', async () => go('#/po/raprint/' + d.id));
   on3('rsave', async () => { const nid = await save(); toast('Saved'); if (isNew) go('#/po/invoice/' + nid); else reload(); });
   on3('rsub', async () => { await save(); toast(submitMsg(await rpc('invoice_submit', { p_id: d.id }))); reload(); });
   on3('rhand', async () => modal({ title: 'Send to Accounts', save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea>', onSave: async () => { await rpc('invoice_handover', { p_id: d.id, p_note: mval('hnote') || null }); toast('Sent to Accounts'); reload(); } }));
@@ -262,4 +264,79 @@ async function poMto(id) {
     on3('msub', async () => { await save(); toast(submitMsg(await rpc('mto_submit', { p_id: d.id }))); reload(); });
   }
   flowRender('mto', d.id, reload).catch(() => { }); evRender('mto', d.id);
+}
+
+/* ---------- print: RA bill and final payment certificate ---------- */
+async function poRaPrint(id) {
+  await poLoad();
+  const { data: inv, error } = await sb.from('po_invoices').select('*').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!inv || !['ra', 'final'].includes(inv.kind)) { view.innerHTML = '<div class="card">Certificate not found.</div>'; return; }
+  const { data: d, error: e2 } = await sb.from('po_documents').select('*').eq('id', inv.document_id).maybeSingle();
+  if (e2) throw e2;
+  const ctx = await poPrintCtx(d), pr = ctx.project || {}, ve = ctx.vendor || {};
+  const [ln, py] = await Promise.all([sb.from('po_invoice_lines').select('*').eq('invoice_id', id).order('line_no'), sb.from('po_payments').select('*').eq('invoice_id', id).order('paid_on')]);
+  if (ln.error) throw ln.error; if (py.error) throw py.error;
+  const lines = ln.data || [], paid = (py.data || []).reduce((s, p) => s + numv(p.amount), 0), cert = inv.cert || {};
+  const prevAmt = lines.reduce((s, l) => s + numv(l.prev_qty) * numv(l.rate), 0);
+  let title, rows;
+  if (inv.kind === 'ra') {
+    title = 'RA BILL CERTIFICATION - ' + (inv.ra_no || '');
+    rows = [['1. Contract Value (Incl GST)', d.grand_total], ['2. Work Done Up To Previous Bills', prevAmt], ['3. Work Done In This Bill', inv.work_amt],
+      ['4. Gross Work Certified Till Date', prevAmt + numv(inv.work_amt)], ['5. GST On This Bill', inv.gst], [`6. Less Retention (${numv(inv.retention_pct)}%)`, inv.retention_amt],
+      ['7. Less Mobilisation Recovery', inv.mobil_amt], ['8. Any Other Deductions' + (inv.other_note ? ' (' + inv.other_note + ')' : ''), inv.other_amt],
+      ['9. Net Payable For This Bill', inv.total], ['10. Paid So Far', paid], ['11. Balance To Pay', numv(inv.total) - paid]];
+  } else if (cert.mode === 'auto') {
+    title = 'FINAL PAYMENT CERTIFICATE';
+    rows = [['1. Contract Value (Incl GST)', d.grand_total], ['2. RA Bills Certified (count)', cert.bills], ['3. Total Work Done', cert.work_done], ['4. GST Billed On RA Bills', cert.gst_billed],
+      ['5. Mobilisation Recovered', cert.mobil_recovered], ['6. Paid On RA Bills So Far', cert.paid_on_bills], ['7. Retention Held, Released Now', cert.retention_held],
+      ['8. Less Other Deductions' + (inv.other_note ? ' (' + inv.other_note + ')' : ''), inv.other_amt], ['9. Final Amount Payable', inv.total], ['10. Paid So Far On This Certificate', paid]];
+  } else {
+    title = 'FINAL PAYMENT CERTIFICATE';
+    rows = [['1. Contract Value (Incl GST)', d.grand_total], ['2. Taxable Amount', inv.taxable], ['3. GST', inv.gst], ['4. Less Deduction' + (inv.other_note ? ' (' + inv.other_note + ')' : ''), inv.other_amt],
+      ['5. Final Amount Payable', inv.total], ['6. Paid So Far On This Certificate', paid]];
+  }
+  const last = rows.length - (inv.kind === 'ra' ? 1 : 2);
+  const money = x => poMoney(Math.round(numv(x) * 100) / 100);
+  const cell = (r, i) => `<tr><td class="desc">${esc(r[0])}</td><td class="dots">............................</td><td>${i === 1 && inv.kind === 'final' && cert.mode === 'auto' ? '' : 'Rs.'}</td><td class="val" style="font-weight:${i === last ? 700 : 400}">${i === 1 && inv.kind === 'final' && cert.mode === 'auto' ? esc(r[1]) : money(r[1])}</td></tr>`;
+  const bd = 'border:1px solid #999;padding:3px 5px;';
+  const CH = t => `<div class="chd" style="margin-top:12px;font-weight:700;text-align:center">${t}</div>`;
+  const itemTab = inv.kind === 'ra' && lines.length ? `${CH('Work done (per item)')}<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${['Item', 'Unit', 'Ordered', 'Rate', 'Previous', 'This bill', 'Cumulative', 'This bill amount'].map((h, i) => `<th style="${bd}${i > 1 ? 'text-align:right' : 'text-align:left'}">${h}</th>`).join('')}</tr></thead><tbody>${lines.map(l => `<tr><td style="${bd}">${esc(l.item_name)}</td><td style="${bd}">${esc(l.unit || '')}</td><td style="${bd}text-align:right">${poMoney0(l.qty_ordered)}</td><td style="${bd}text-align:right">${poMoney(l.rate)}</td><td style="${bd}text-align:right">${poMoney0(l.prev_qty)}</td><td style="${bd}text-align:right">${poMoney0(l.this_qty)}</td><td style="${bd}text-align:right">${poMoney0(numv(l.prev_qty) + numv(l.this_qty))}</td><td style="${bd}text-align:right">${poMoney(numv(l.this_qty) * numv(l.rate))}</td></tr>`).join('')}</tbody></table>` : '';
+  const billsTab = inv.kind === 'final' && cert.mode === 'auto' && (cert.bills_list || []).length ? `${CH('RA bills counted')}<table style="width:100%;border-collapse:collapse;font-size:11px"><thead><tr>${['RA', 'Bill', 'Work', 'Retention', 'Mobilisation', 'Net'].map((h, i) => `<th style="${bd}${i > 1 ? 'text-align:right' : 'text-align:left'}">${h}</th>`).join('')}</tr></thead><tbody>${cert.bills_list.map(b => `<tr><td style="${bd}">${esc(b.ra_no)}</td><td style="${bd}">${esc(b.inv_no)}</td><td style="${bd}text-align:right">${money(b.work)}</td><td style="${bd}text-align:right">${money(b.retention)}</td><td style="${bd}text-align:right">${money(b.mobil)}</td><td style="${bd}text-align:right">${money(b.net)}</td></tr>`).join('')}</tbody></table>` : '';
+  const unfin = inv.kind === 'final' && (cert.unfinished || []).length ? `<p style="margin-top:8px"><b>Items not fully billed:</b> ${cert.unfinished.map(u => esc(u.item_name) + ' (' + poMoney0(u.balance) + ' left)').join(', ')}</p>` : '';
+  const hdrL = `<b>Project Name</b> : ${esc(pr.name)}<br><b>Package Description</b> : ${esc(d.narration)}<br><b>Purchase/Work Order No</b> : ${esc(d.base_no)}<br><b>Purchase/Work Order Val</b> : Rs. ${poMoney0(d.grand_total)}<br><b>Expense Type</b> : ${esc(d.expense_type)}`, hdrR = `<b>Vendor Name</b> : ${esc(ve.name)}<br><b>GST No</b> : ${esc(ve.gstin)}<br><b>PAN No</b> : ${esc(ve.pan)}<br><b>${inv.kind === 'ra' ? 'RA Bill No' : 'Certificate No'}</b> : ${esc(inv.kind === 'ra' ? (inv.ra_no || '') + ' / ' + inv.inv_no : inv.inv_no)}<br><b>Date</b> : ${esc(poDate(inv.inv_date))}`;
+  const auto1 = i => i === 1 && inv.kind === 'final' && cert.mode === 'auto';
+  const tdp = 'padding:3px 4px;font-size:12px;';
+  const pdfHtml = `<html><body style="font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#000">
+<div style="font-size:18px">${esc(pr.company_name)}</div><div style="font-weight:bold;font-size:14px;border:1px solid #000;padding:3px 8px;margin:6px 0 8px 0">${esc(title)}</div>
+<table style="width:100%;font-size:12px"><tr><td style="vertical-align:top;width:50%">${hdrL}</td><td style="vertical-align:top">${hdrR}</td></tr></table>
+<hr>${CH('Claim Summary')}
+<table style="width:100%;border-collapse:collapse">${rows.map((r, i) => `<tr><td style="${tdp}">${esc(r[0])}</td><td style="${tdp}text-align:right;white-space:nowrap;font-weight:${i === last ? 700 : 400}">${auto1(i) ? esc(r[1]) : 'Rs. ' + money(r[1])}</td></tr>`).join('')}</table>
+<p><b>Amount certified in words:</b><br>${esc(poWords(numv(inv.total)))}</p>
+${itemTab}${billsTab}${unfin}
+<p style="margin-top:10px"><b>REMARKS:</b></p><ol><li>Any statutory deductions required to be made apart from the above shall be made at Accounts Department</li><li>Payments made to be verified for correctness</li><li>All transactions in Indian Rupees</li></ol>
+<table style="width:100%;border-collapse:collapse"><tr><td style="border:1px solid #000;padding:6px;height:50px;vertical-align:top"><b>Any Specific Comments to Accounts Department :</b>${inv.note ? '<br>' + esc(inv.note) : ''}</td></tr></table>
+<table style="width:100%;margin-top:30px;text-align:center;font-size:12px"><tr><td>Prepared By</td><td>Recommended For P.O</td><td>Recommended For Payment</td><td>Approved For Payment</td></tr><tr><td style="height:40px"><hr></td><td><hr></td><td><hr></td><td><hr></td></tr><tr><td>Date</td><td>Date</td><td>Date</td><td>Date</td></tr></table></body></html>`;
+  const fname = (inv.kind === 'ra' ? 'RA bill ' + (inv.ra_no || '') : 'Final certificate') + ' ' + d.base_no + ' ' + (poDate(inv.inv_date) || '');
+  const drvOn = !!(PO.settings.drive_script_url && PO.settings.drive_script_key);
+  view.innerHTML = `<div class="ph noprint"><h2>${esc(inv.kind === 'ra' ? 'RA bill ' + (inv.ra_no || '') : 'Final payment certificate')} - ${esc(inv.inv_no)}</h2><div class="pa"><button class="btn sec" id="rpbk">&larr; Back</button><button class="btn" id="rppr">Print / Save as PDF</button>${drvOn && poCan('user', 'procurement', 'admin') ? '<button class="btn" id="rpdrv">Save PDF to Drive</button>' : ''}</div></div><div id="rpmsg" class="mute noprint"></div>
+    <div class="podoc cert"><div class="chead"><div class="big">${esc(pr.company_name)}</div><div class="tag">${esc(title)}</div></div>
+    <div class="crow"><div>${hdrL}</div><div>${hdrR}</div></div>
+    <div class="cline"></div><div class="chd">Claim Summary</div>
+    <table class="ctab">${rows.map(cell).join('')}</table>
+    <div class="amount"><b>Amount certified in words:</b><br>${esc(poWords(numv(inv.total)))}</div>
+    ${itemTab}${billsTab}${unfin}
+    <div style="margin-top:10px"><b>REMARKS:</b><ol><li>Any statutory deductions required to be made apart from the above shall be made at Accounts Department</li><li>Payments made to be verified for correctness</li><li>All transactions in Indian Rupees</li></ol></div>
+    <div class="cbox"><b>Any Specific Comments to Accounts Department :</b>${inv.note ? '<br>' + esc(inv.note) : ''}</div>
+    <table class="sig"><tr><td>Prepared By</td><td>Recommended For P.O</td><td>Recommended For Payment</td><td>Approved For Payment</td></tr><tr><td><div class="sl"></div></td><td><div class="sl"></div></td><td><div class="sl"></div></td><td><div class="sl"></div></td></tr><tr><td>Date</td><td>Date</td><td>Date</td><td>Date</td></tr></table></div>`;
+  $('#rpbk').onclick = () => go('#/po/invoice/' + id); $('#rppr').onclick = () => window.print();
+  const sv = $('#rpdrv'); if (sv) sv.onclick = async () => {
+    try {
+      sv.disabled = true; sv.textContent = 'Saving to Drive...';
+      const r = await fetch(PO.settings.drive_script_url, { method: 'POST', body: JSON.stringify({ key: PO.settings.drive_script_key, filename: fname, sub: pr.name || '', html: pdfHtml }) });
+      const j = await r.json(); if (!j.ok) throw new Error(j.error || 'The Drive script did not save the file.');
+      await rpc('po_file_add', { p_entity: 'invoice', p_id: id, p_label: 'Certificate PDF - ' + fname, p_path: j.url, p_size: null });
+      toast('Saved to Drive'); $('#rpmsg').innerHTML = 'Saved. <a href="' + esc(j.url) + '" target="_blank" rel="noopener">Open the PDF in Drive</a>. The link is also in Files on the bill.';
+    } catch (er) { fail(er); } finally { sv.disabled = false; sv.textContent = 'Save PDF to Drive'; }
+  };
 }

@@ -9,7 +9,7 @@ const PO_SIDE = r => {
   ];
   return g;
 };
-const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'handover', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards' };
+const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', raprint: 'invoices', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'handover', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards' };
 async function poRoute(a) {
   if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
   const [p, x, y] = a, proc = poCan('procurement', 'admin');
@@ -18,6 +18,7 @@ async function poRoute(a) {
   if (p === 'doc') return poDoc(x);
   if (p === 'print') return poPrint(x);
   if (p === 'adv') return poAdvance(x, y);
+  if (p === 'raprint') return poRaPrint(x);
   if (p === 'reports') return poReports();
   if (p === 'inbox') return poInbox();
   if (p === 'indents') return poIndents();
@@ -260,9 +261,16 @@ function poSettingsMaster(box) {
   const s = PO.settings, can_ = poCan('admin');
   box.innerHTML = `<div class="card" style="max-width:560px"><h3 style="margin-top:0">Default signatories</h3><p class="mute">Filled in on every new document. You can still change them on a draft.</p>
     <label>Sanctioned by</label><input id="ss1" value="${esc(s.sanctioned_by)}" ${can_ ? '' : 'disabled'}><label>Authorised signatory</label><input id="ss2" value="${esc(s.authorised_signatory)}" ${can_ ? '' : 'disabled'}>
-    ${can_ ? '<button class="btn" id="ssave">Save</button>' : '<p class="mute">Only an admin can change these.</p>'}</div>`;
+    ${can_ ? '<button class="btn" id="ssave">Save</button>' : '<p class="mute">Only an admin can change these.</p>'}</div>
+    <div class="card" style="max-width:560px"><h3 style="margin-top:0">Save certificate PDFs to Google Drive</h3><p class="mute">Paste the web app address and key from the Apps Script set up in the Drive account that should hold the PDFs. See SETUP.md.</p>
+    <label>Script web app URL</label><input id="ds1" value="${esc(s.drive_script_url)}" ${can_ ? '' : 'disabled'}><label>Script key</label><input id="ds2" value="${esc(s.drive_script_key)}" ${can_ ? '' : 'disabled'}>
+    ${can_ ? '<button class="btn" id="dsave">Save</button>' : ''}</div>`;
   const b = $('#ssave'); if (b) b.onclick = async () => {
     const { error } = await sb.from('po_settings').upsert([{ key: 'sanctioned_by', value: mval('ss1') }, { key: 'authorised_signatory', value: mval('ss2') }]); if (error) return fail(error);
+    await poLoad(true); toast('Saved');
+  };
+  const dsv = $('#dsave'); if (dsv) dsv.onclick = async () => {
+    const { error } = await sb.from('po_settings').upsert([{ key: 'drive_script_url', value: mval('ds1') }, { key: 'drive_script_key', value: mval('ds2') }]); if (error) return fail(error);
     await poLoad(true); toast('Saved');
   };
 }
