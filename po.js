@@ -297,7 +297,7 @@ async function poDoc(id) {
       <div class="card sticky"><h3 style="margin-top:0">Totals</h3><div id="pdtot"></div></div>
       <div class="card"><h3 style="margin-top:0">Versions</h3>${(vs.data || []).map(v => `<div class="trow vrow ${v.id === d.id ? 'cur' : ''}" data-id="${v.id}"><span>A${v.amend_no} ${poBadge(v.status)}</span><b>${poMoney0(v.grand_total)}</b></div>`).join('')}</div>
       ${(ce.data || []).length ? `<div class="card"><h3 style="margin-top:0">Advance certificates</h3>${ce.data.map(c => `<div class="trow vrow" data-cert="${c.id}"><span>${esc(poDate(c.created_at))} ${esc(c.invoice_no || '')}</span><b>${poMoney0(c.result.advance_total)}</b></div>`).join('')}</div>` : ''}
-      <div id="flowbox"></div>
+      <div id="flowbox"></div><div id="filesbox"></div>
       <div class="card"><h3 style="margin-top:0">History</h3>${(lg.data || []).map(l => `<div class="hist"><b>${esc(l.action)}</b> ${esc(l.detail || '')}<br><small class="mute">${esc(l.user_name)} - ${esc(new Date(l.at || l.logged_at).toLocaleString('en-GB'))}</small></div>`).join('') || '<p class="mute">Nothing yet.</p>'}</div>
     </div></div>`;
   $('#pcr').onclick = () => go('#/po/docs');
@@ -327,6 +327,7 @@ async function poDoc(id) {
     const r = await rpc('po_submit', { p_id: d.id }); toast(r === 'auto' ? 'Approved (no approver is set for this step)' : 'Sent for approval'); await poDoc(d.id);
   });
   flowRender('po', d.id, () => poDoc(d.id).catch(fail)).catch(() => { });
+  if (d.status === 'issued') poFilesBox('document', d.id, true);
   on('pdback', async () => {
     modal({ title: 'Send back to draft', body: '<label>Reason</label><textarea id="rsn" rows="2"></textarea>', save: 'Send back', onSave: async () => { const { error: e } = await sb.rpc('po_reject', { p_id: d.id, p_reason: mval('rsn') }); if (e) throw e; }, after: () => poDoc(d.id) });
   });

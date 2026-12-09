@@ -4,11 +4,12 @@ const PO_SIDE = r => {
   const g = [
     ['Overview', [['po/dash', 'Dashboard'], ['po/inbox', 'My approvals']]],
     ['Workflow', [['po/indents', '1. Indent'], ['po/rfqs', '2. Source'], ['po/docs', '3. Procure (PO / WO)'], ['po/receipts', '4. Receive'], ['po/invoices', '5. Pay'], ['po/installs', '6. Install'],
-      ...(S.mods && S.mods.asset ? [['audit', '7. Audit (Asset Manager)']] : []), ['po/discards', '8. Discard']]],
+      ['po/discards', '7. Discard']]],
+    ['Accounts and stores', [['po/handover', 'Accounts handover'], ['po/stock', 'Inventory'], ['po/mtos', 'Material transfer']]],
   ];
   return g;
 };
-const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', install: 'installs', discard: 'discards' };
+const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'handover', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards' };
 async function poRoute(a) {
   if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
   const [p, x, y] = a, proc = poCan('procurement', 'admin');
@@ -31,6 +32,10 @@ async function poRoute(a) {
   if (p === 'receipt') return poReceipt(x);
   if (p === 'invoices') return poInvoices();
   if (p === 'invoice') return poInvoice(x);
+  if (p === 'handover') return poHandover();
+  if (p === 'stock') return poStock();
+  if (p === 'mtos') return poMtos();
+  if (p === 'mto') return poMto(x);
   if (p === 'installs') return poInstalls();
   if (p === 'install') return poInstall(x);
   if (p === 'discards') return poDiscards();
@@ -189,7 +194,7 @@ const PMS = {
   vendors: { title: 'Vendors', table: 'po_vendors', list: () => PO.vendors, cols: [['code', 'Vendor ID'], ['name', 'Name'], ['gstin', 'GSTIN'], ['state', 'State'], ['contact', 'Contact'], ['phone', 'Phone'], ['onboarding_status', 'Onboarding']], conflict: 'name',
     fields: [['name', 'Name', 'text', 1], ['code', 'Vendor ID'], ['payment_terms', 'Payment terms'], ['gstin', 'GSTIN (NA if none)'], ['pan', 'PAN'], ['state', 'State'], ['contact', 'Contact person'], ['phone', 'Phone'], ['email', 'Email'], ['address', 'Address', 'area']],
     map: { code: ['vendor code', 'code'], name: ['vendor name', 'name'], state: ['state'], gstin: ['gst number', 'gstin', 'gst no'], contact: ['contact person', 'contact'], phone: ['phone', 'mobile'], email: ['mail id', 'email'], address: ['full address', 'address'], pan: ['pan no', 'pan'] }, req: ['name'] },
-  items: { title: 'Items', table: 'po_items', list: () => PO.items.map(i => ({ ...i, asset_label: i.is_asset ? (((S.allCats || []).find(c => c.id === i.asset_category_id) || {}).name || 'Asset') + (i.movable === false ? ' (fixed)' : '') : '' })), cols: [['code', 'Code'], ['name', 'Name'], ['category', 'Category'], ['asset_label', 'Asset type'], ['size', 'Size'], ['make', 'Make'], ['warranty', 'Warranty'], ['hsn', 'HSN/SAC'], ['unit', 'Unit'], ['gst', 'GST %']], conflict: 'code',
+  items: { title: 'Items', table: 'po_items', list: () => PO.items.map(i => ({ ...i, asset_count: S.mods.asset && PO.itemCounts ? (PO.itemCounts[String(i.name).toLowerCase()] || 0) : '', asset_label: i.is_asset ? (((S.allCats || []).find(c => c.id === i.asset_category_id) || {}).name || 'Asset') + (i.movable === false ? ' (fixed)' : '') : '' })), cols: [['code', 'Code'], ['name', 'Name'], ['category', 'Category'], ['asset_label', 'Asset type'], ['asset_count', 'Assets'], ['size', 'Size'], ['make', 'Make'], ['warranty', 'Warranty'], ['hsn', 'HSN/SAC'], ['unit', 'Unit'], ['gst', 'GST %']], conflict: 'code',
     fields: [['code', 'Item code', 'text', 1], ['name', 'Name', 'text', 1], ['category', 'Category'], ['size', 'Size'], ['make', 'Make / brand'], ['warranty', 'Warranty (for example 1 year)'], ['hsn', 'HSN / SAC'], ['unit', 'Unit'], ['gst', 'GST %', 'number'], ['specification', 'Specification', 'area'], ['description', 'Description', 'area']],
     map: { code: ['item code', 'code'], category: ['gift items', 'category'], name: ['item name', 'name'], description: ['item description', 'description'], hsn: ['hsn/sac', 'hsn', 'hsn code'], unit: ['unit', 'uom'], gst: ['gst', 'gst %', 'gst%'], size: ['size'], make: ['make', 'brand'], warranty: ['warranty'], specification: ['specification', 'specs', 'spec'] }, req: ['code', 'name'] },
   projects: { title: 'Projects', table: 'po_projects', list: () => PO.projects, cols: [['code', 'Code'], ['name', 'Name'], ['company_name', 'Company'], ['gstin', 'GSTIN'], ['state', 'State'], ['incharge', 'In-charge']], conflict: 'name',
@@ -200,7 +205,8 @@ const PMT = { tab: 'vendors', q: '', page: 0, off: false };
 const PM_TABS = [['vendors', 'Vendors'], ['items', 'Items'], ['projects', 'Projects'], ['terms', 'Terms'], ['settings', 'Settings']];
 async function poMasters(tab) {
   await poLoad(); if (tab && tab !== PMT.tab) { PMT.q = ''; PMT.page = 0; } if (tab) PMT.tab = tab; if (!PM_TABS.some(t => t[0] === PMT.tab)) PMT.tab = 'vendors';
-  view.innerHTML = mastersStrip(PMT.tab) + '<div id="pmb"></div>';
+  if (PMT.tab === 'items' && S.mods.asset) { PO.itemCounts = {}; try { const { data } = await sb.rpc('item_asset_counts'); (data || []).forEach(r => { PO.itemCounts[String(r.item_type).toLowerCase()] = Number(r.n); }); } catch (e) { /* counts are optional */ } }
+  view.innerHTML = mastersStrip(PMT.tab, 'items') + '<div id="pmb"></div>';
   if (PMT.tab === 'terms') return poTermsMaster($('#pmb'));
   if (PMT.tab === 'settings') return poSettingsMaster($('#pmb'));
   poMasterList($('#pmb'));
@@ -210,10 +216,11 @@ function poMasterList(box) {
   const draw = () => {
     const q = PMT.q.toLowerCase(), all = cfg.list(), rows = all.filter(r => (PMT.off || r.active) && (!q || cfg.cols.some(c => String(r[c[0]] ?? '').toLowerCase().includes(q))));
     const from = PMT.page * PAGE_M, part = rows.slice(from, from + PAGE_M);
-    $('#pml').innerHTML = `<div class="tw"><table><thead><tr>${cfg.cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${part.map(r => `<tr class="${r.active ? '' : 'off'}">${cfg.cols.map(c => `<td>${esc(c[0] === 'onboarding_status' ? ({ draft: 'Draft', submitted: 'In approval', approved: 'Approved' }[r[c[0]]] || r[c[0]]) : r[c[0]])}</td>`).join('')}<td class="nw">${PMT.tab === 'vendors' ? `<a class="btn sec sm" href="#/po/vendor/${r.id}">Details</a> ` : ''}<button class="btn sec sm" data-e="${r.id}">Edit</button> <button class="btn sec sm" data-a="${r.id}">${r.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('') || `<tr><td colspan="${cfg.cols.length + 1}" class="mute">Nothing found.</td></tr>`}</tbody></table></div>
+    $('#pml').innerHTML = `<div class="tw"><table><thead><tr>${cfg.cols.map(c => `<th>${c[1]}</th>`).join('')}<th></th></tr></thead><tbody>${part.map(r => `<tr class="${r.active ? '' : 'off'}">${cfg.cols.map(c => `<td>${esc(c[0] === 'onboarding_status' ? ({ draft: 'Draft', submitted: 'In approval', approved: 'Approved' }[r[c[0]]] || r[c[0]]) : r[c[0]])}</td>`).join('')}<td class="nw">${PMT.tab === 'items' && S.mods.asset ? `<button class="btn sec sm" data-va="${esc(r.name)}">Assets</button> ` : ''}${PMT.tab === 'vendors' ? `<a class="btn sec sm" href="#/po/vendor/${r.id}">Details</a> ` : ''}<button class="btn sec sm" data-e="${r.id}">Edit</button> <button class="btn sec sm" data-a="${r.id}">${r.active ? 'Deactivate' : 'Reactivate'}</button></td></tr>`).join('') || `<tr><td colspan="${cfg.cols.length + 1}" class="mute">Nothing found.</td></tr>`}</tbody></table></div>
       <p class="mute">${rows.length ? `${from + 1}-${from + part.length} of ${rows.length}` : ''}</p><div class="pg"><button class="btn sec sm" id="pmp" ${PMT.page ? '' : 'disabled'}>&larr; Prev</button> <button class="btn sec sm" id="pmn" ${from + part.length >= rows.length ? 'disabled' : ''}>Next &rarr;</button></div>`;
     $('#pml').onclick = e => {
-      const eb = e.target.closest('[data-e]'), ab = e.target.closest('[data-a]');
+      const eb = e.target.closest('[data-e]'), ab = e.target.closest('[data-a]'), vb = e.target.closest('[data-va]');
+      if (vb) { Object.assign(L, { page: 0, q: '', fp: '', ft: vb.dataset.va, fs: '', fa: '', fd: '', fr: '', frn: '', fi: false }); return go('#/assets'); }
       if (eb) { const row = all.find(r => r.id === eb.dataset.e); if (cfg.table === 'po_vendors' && row.onboarding_status !== 'approved') return go('#/po/vendor/' + row.id); poMasterForm(cfg, row, draw); }
       if (ab) { const r = all.find(x => x.id === ab.dataset.a); poMasterActive(cfg, r, draw); }
     };

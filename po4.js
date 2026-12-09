@@ -21,6 +21,7 @@ async function poReceipt(id) {
     <div class="pdgrid"><div>
       <div class="card"><div class="kv2"><div><label>Against order</label><div class="ro"><a href="#/po/docs">${esc(d.base_no)}</a></div></div>
         <div><label>Received on</label>${edit ? `<input id="rdate" type="date" value="${esc(d.received_date)}">` : `<div class="ro">${esc(poDate(d.received_date))}</div>`}</div>
+        <div><label>Add to stock at property (optional)</label>${edit ? `<select id="rprop"><option value="">Do not add to stock</option>${(S.props || []).map(p => `<option value="${p.id}" ${p.id === d.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${d.property_id ? esc(propName(d.property_id)) : '-'}</div>`}</div>
         <div class="wide2"><label>Note</label>${edit ? `<textarea id="rnote" rows="2">${esc(d.note)}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
       <div class="card"><h3 style="margin-top:0">Items</h3><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">Ordered</th><th class="num">Received</th><th class="num">Accepted</th><th>Note</th></tr></thead><tbody id="rlines">
         ${RC.lines.map((l, i) => edit ? `<tr data-i="${i}"><td><b>${esc(l.item_name)}</b></td><td>${esc(l.unit)}</td><td class="num">${esc(numv(l.qty_ordered))}</td><td><input data-f="qty_received" type="number" min="0" step="any" value="${esc(l.qty_received)}" style="width:90px"></td><td><input data-f="qty_accepted" type="number" min="0" step="any" value="${esc(l.qty_accepted)}" style="width:90px"></td><td><input data-f="note" value="${esc(l.note)}"></td></tr>`
@@ -31,22 +32,23 @@ async function poReceipt(id) {
   if (edit) {
     view.oninput = e => { const tr = e.target.closest('#rlines tr[data-i]'); if (tr && e.target.dataset.f) RC.lines[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; };
     const ra = $('#rall'); if (ra) ra.onclick = () => { RC.lines.forEach((l, i) => { l.qty_received = l.qty_accepted = numv(l.qty_ordered); const tr = document.querySelector(`#rlines tr[data-i="${i}"]`); tr.querySelector('[data-f=qty_received]').value = l.qty_received; tr.querySelector('[data-f=qty_accepted]').value = l.qty_accepted; }); };
-    const save = () => rpc('receipt_save', { p_id: d.id, p_head: { received_date: mval('rdate'), note: mval('rnote') }, p_lines: RC.lines.map(l => ({ id: l.id, qty_received: numv(l.qty_received), qty_accepted: numv(l.qty_accepted), note: l.note || '' })) });
+    const save = async () => { await rpc('receipt_set_property', { p_id: d.id, p_prop: mval('rprop') || null }); return rpc('receipt_save', { p_id: d.id, p_head: { received_date: mval('rdate'), note: mval('rnote') }, p_lines: RC.lines.map(l => ({ id: l.id, qty_received: numv(l.qty_received), qty_accepted: numv(l.qty_accepted), note: l.note || '' })) }) };
     on3('rsave', async () => { await save(); toast('Saved'); reload(); });
     on3('rsub', async () => { await save(); toast(submitMsg(await rpc('receipt_submit', { p_id: d.id }))); reload(); });
   }
-  flowRender('receipt', d.id, reload).catch(() => { }); evRender('receipt', d.id);
+  flowRender('receipt', d.id, reload).catch(() => { }); evRender('receipt', d.id); poFilesBox('receipt', d.id, true);
 }
 
 /* ---------- Invoice and payment ---------- */
 async function poInvoices() {
   return wfList({ key: 'invoice', title: '5. Pay (invoices and payments)', hint: 'Book a supplier bill or an advance against an issued PO / WO. The 3-way match compares ordered, received and invoiced values; a mismatch is flagged to the approver, not blocked.', table: 'po_invoices',
     open: ['draft', 'submitted', 'approved', 'part_paid'], statuses: ['draft', 'submitted', 'approved', 'part_paid', 'paid'], route: '#/po/invoice/', newBtn: '+ New invoice', empty: 'No invoices yet.',
-    cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'], ['Match', r => r.match_flag ? '<span class="badge po-void" title="3-way match mismatch">Mismatch</span>' : '', '', 1], ['Accounts', r => r.handed_at ? 'Sent' : (['approved', 'part_paid', 'paid'].includes(r.status) ? '<span class="mute">not sent</span>' : '')], ['Status', r => wfBadge(r.status), '', 1]],
+    cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : r.kind === 'ra' ? 'RA bill ' + (r.ra_no || '') : r.kind === 'final' ? 'Final certificate' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'], ['Match', r => r.match_flag ? '<span class="badge po-void" title="3-way match mismatch">Mismatch</span>' : '', '', 1], ['Accounts', r => r.handed_at ? 'Sent' : (['approved', 'part_paid', 'paid'].includes(r.status) ? '<span class="mute">not sent</span>' : '')], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Invoice against which order?', async id => { go('#/po/invoice/new-' + id); }) });
 }
 async function poInvoice(id) {
   await poLoad();
+  if (id.startsWith('newra-') || id.startsWith('newfin-')) return poInvoiceRA(id);
   const isNew = id.startsWith('new-'), docId = isNew ? id.slice(4) : null;
   let d = null, pays = [];
   if (!isNew) {
@@ -54,6 +56,7 @@ async function poInvoice(id) {
     if (a.error) throw a.error; if (b.error) throw b.error;
     d = a.data; pays = b.data || [];
     if (!d) { view.innerHTML = '<div class="card">Invoice not found.</div>'; return; }
+    if (d.kind === 'ra' || d.kind === 'final') return poInvoiceRA(id);
   }
   const doc = (await sb.from('po_doc_list').select('*').eq('id', isNew ? docId : d.document_id).maybeSingle()).data;
   const base = isNew ? (doc && doc.base_no) : d.base_no;
@@ -76,7 +79,7 @@ async function poInvoice(id) {
     ${!isNew && d.match_flag ? `<p class="err">3-way match flagged at submit: ${esc(d.match_flag)}</p>` : ''}
     <div class="pdgrid"><div>
       <div class="card"><div class="kv2"><div><label>Order</label><div class="ro"><b>${esc(base)}</b> ${doc ? esc(doc.doc_type) : ''}</div></div><div><label>Vendor</label><div class="ro">${esc(doc ? doc.vendor_name : '')}</div></div>
-        <div><label>Kind</label>${edit ? `<select id="ikind"><option value="bill" ${d && d.kind === 'bill' || isNew ? 'selected' : ''}>Bill (against receipt)</option><option value="advance" ${d && d.kind === 'advance' ? 'selected' : ''}>Advance</option></select>` : `<div class="ro">${d.kind === 'advance' ? 'Advance' : 'Bill'}</div>`}</div>
+        <div><label>Kind</label>${edit ? `<select id="ikind"><option value="bill" ${d && d.kind === 'bill' || isNew ? 'selected' : ''}>Bill (against receipt)</option><option value="advance" ${d && d.kind === 'advance' ? 'selected' : ''}>Advance</option>${isNew ? `${doc && doc.doc_type === 'WO' ? '<option value="ra">RA bill (running account)</option>' : ''}<option value="final">Final payment certificate</option>` : ''}</select>` : `<div class="ro">${d.kind === 'advance' ? 'Advance' : 'Bill'}</div>`}</div>
         <div><label>Invoice number</label>${edit ? `<input id="ino" value="${esc(d ? d.inv_no : '')}">` : `<div class="ro">${esc(d.inv_no)}</div>`}</div>
         <div><label>Invoice date</label>${edit ? `<input id="idt" type="date" value="${esc(d ? d.inv_date : new Date().toISOString().slice(0, 10))}">` : `<div class="ro">${esc(poDate(d.inv_date))}</div>`}</div>
         <div><label>Taxable amount</label>${edit ? `<input id="itx" type="number" min="0" step="any" value="${esc(d ? d.taxable : '')}">` : `<div class="ro">${poMoney(d.taxable)}</div>`}</div>
@@ -87,13 +90,14 @@ async function poInvoice(id) {
         <div class="trow grand"><span>Balance</span><b>${poMoney(bal)}</b></div></div>`}
     </div><div>${matchCard}${isNew ? '' : sideBoxes}</div></div>`;
   $('#icr').onclick = () => go('#/po/invoices');
+  if (isNew && $('#ikind')) $('#ikind').onchange = e => { if (e.target.value === 'ra') go('#/po/invoice/newra-' + docId); else if (e.target.value === 'final') go('#/po/invoice/newfin-' + docId); };
   on3('ihand', async () => modal({ title: 'Send to Accounts', save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea><p class="mute">This records the handover date and who sent it. It does not move any money.</p>', onSave: async () => { await rpc('invoice_handover', { p_id: d.id, p_note: mval('hnote') || null }); toast('Sent to Accounts'); reload(); } }));
   const head = () => ({ kind: mval('ikind'), inv_no: mval('ino'), inv_date: mval('idt'), taxable: numv(mval('itx')), gst: numv(mval('igs')), note: mval('inote') });
   on3('isave', async () => { const nid = await rpc('invoice_save', { p_id: isNew ? null : d.id, p_doc: isNew ? docId : d.document_id, p_head: head() }); toast('Saved'); if (isNew) go('#/po/invoice/' + nid); else reload(); });
   on3('isub', async () => { await rpc('invoice_save', { p_id: d.id, p_doc: d.document_id, p_head: head() }); toast(submitMsg(await rpc('invoice_submit', { p_id: d.id }))); reload(); });
   on3('ipay', async () => modal({ title: 'Record payment', body: `<p class="mute">Balance: ${poMoney(bal)}</p><label>Amount</label><input id="pam" type="number" min="0" step="any" value="${bal > 0 ? bal.toFixed(2) : ''}"><label>Date</label><input id="pdt" type="date" value="${new Date().toISOString().slice(0, 10)}"><label>Reference (UTR / cheque no)</label><input id="pref">`, save: 'Record',
     onSave: async () => { await rpc('invoice_pay', { p_id: d.id, p_amount: numv(mval('pam')), p_date: mval('pdt') || null, p_ref: mval('pref') }); }, after: () => { toast('Payment recorded'); reload(); } }));
-  if (!isNew) { flowRender('invoice', d.id, reload).catch(() => { }); evRender('invoice', d.id); }
+  if (!isNew) { flowRender('invoice', d.id, reload).catch(() => { }); evRender('invoice', d.id); poFilesBox('invoice', d.id, true); }
 }
 
 /* ---------- Install ---------- */
@@ -134,7 +138,7 @@ async function poInstall(id) {
     on3('ssave', async () => { await save(); toast('Saved'); reload(); });
     on3('ssub', async () => { await save(); toast(submitMsg(await rpc('install_submit', { p_id: d.id }))); reload(); });
   }
-  flowRender('install', d.id, reload).catch(() => { }); evRender('install', d.id);
+  flowRender('install', d.id, reload).catch(() => { }); evRender('install', d.id); poFilesBox('install', d.id, true);
 }
 
 /* ---------- Discard ---------- */

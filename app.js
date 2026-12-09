@@ -15,9 +15,9 @@ const LABELS_PER = 90;  // labels per print batch (6 A4 sheets of 15)
 const CHUNK = 500;      // rows per request when creating many assets
 
 const TABS = {
-  procurement: [['summary', 'Summary'], ['print', 'Print QR'], ['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['settings', 'Settings']],
-  projects: [['summary', 'Summary'], ['print', 'Print QR'], ['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['settings', 'Settings']],
-  auditor: [['scan', 'Scan'], ['audit', 'To audit'], ['report', 'Report'], ['summary', 'Summary']]
+  procurement: [['summary', 'Summary'], ['print', 'Print QR'], ['audit', 'Audit'], ['report', 'Report'], ['settings', 'Settings']],
+  projects: [['summary', 'Summary'], ['print', 'Print QR'], ['audit', 'Audit'], ['report', 'Report'], ['settings', 'Settings']],
+  auditor: [['audit', 'Audit'], ['report', 'Report'], ['summary', 'Summary']]
 };
 const ROLE_LABEL = { pending: 'Waiting for approval', procurement: 'Procurement', projects: 'Projects team', auditor: 'Auditor' };
 const STATUSES = ['working', 'repairable', 'damaged'];
@@ -195,21 +195,26 @@ async function afterLogin() {
 /* One shell for everything: the left sidebar has the procurement groups and, below them, the Asset Manager group. */
 const landing = () => S.mods.po ? '#/po/dash' : '#/' + TABS[S.profile.role][0][0];
 /* one Settings entry and one Reports entry; each opens a chip bar (#subbar) on top of the page */
-const mastersHref = () => S.mods && S.mods.po && poCan('procurement', 'admin') ? '#/po/masters' : '#/masters/struct';
 const setItems = () => {
   const po = !!(S.mods && S.mods.po), pr = po && poCan('procurement', 'admin'), pa = po && poCan('admin'), ae = !!(S.mods && S.mods.asset) && canEdit(), ap = !!(S.mods && S.mods.asset) && can('procurement');
   return [
     { k: 'flow', t: 'Approval settings', h: '#/po/flow', ok: pa }, { k: 'masters', t: 'Masters', h: mastersHref(), ok: pr || ae },
     { k: 'users', t: 'Users', h: '#/users', ok: pa || ap }, { k: 'check', t: 'Data check', h: '#/po/check', ok: pa },
-    { k: 'import', t: 'Import', h: '#/import', ok: ae }].filter(x => x.ok);
+    { k: 'struct', t: 'Structure', h: '#/structure', ok: ae }, { k: 'import', t: 'Import', h: '#/import', ok: ae }].filter(x => x.ok);
 };
-/* Masters: one tab strip for every master list (procurement and asset setup) */
-const MASTER_TABS = [['vendors', 'Vendors', 'p', '#/po/masters/vendors'], ['items', 'Items', 'p', '#/po/masters/items'], ['assets', 'Assets', 'a', '#/assets'], ['projects', 'Projects', 'p', '#/po/masters/projects'],
-  ['terms', 'Terms', 'p', '#/po/masters/terms'], ['settings', 'PO settings', 'p', '#/po/masters/settings'], ['companies', 'Billing companies', 'p', '#/po/companies'],
-  ['struct', 'Structure', 'a', '#/masters/struct'], ['company', 'Company', 'a', '#/masters/company'], ['rtypes', 'Room types', 'a', '#/masters/rtypes'], ['cats', 'Asset categories', 'a', '#/masters/cats']];
-const mastersTabs = () => MASTER_TABS.filter(t => t[2] === 'p' ? (S.mods.po && poCan('procurement', 'admin')) : (S.mods.asset && canEdit()));
-const mastersStrip = active => `<div class="tabs2 mstrip">${mastersTabs().map(t => `<a class="chip ${t[0] === active ? 'on' : ''}" href="${t[3]}">${t[1]}</a>`).join('')}</div>`;
-const reportItems = () => [...(S.mods.po ? [{ k: 'proc', t: 'Procurement', h: '#/po/reports', g: 1 }] : []), ...(S.mods.asset ? [{ k: 'asset', t: 'Assets', h: '#/report', g: 2 }] : [])];
+/* Masters: one tab strip, top-down (organisation, places, assets, procurement). 'a' = asset side, 'p' = PO side */
+const MASTER_TABS = [['company', 'Company', 'a', '#/masters/company'], ['companies', 'Billing companies', 'p', '#/po/companies'],
+  ['props', 'Properties', 'a', '#/masters/props'], ['floors', 'Floors', 'a', '#/masters/floors'], ['rtypes', 'Room types', 'a', '#/masters/rtypes'], ['rooms', 'Rooms', 'a', '#/masters/rooms'],
+  ['cats', 'Asset categories', 'a', '#/masters/cats'], ['items', 'Items & Assets', 'x', ''],
+  ['vendors', 'Vendors', 'p', '#/po/masters/vendors'], ['projects', 'Projects', 'p', '#/po/masters/projects'], ['terms', 'Terms', 'p', '#/po/masters/terms'], ['settings', 'PO settings', 'p', '#/po/masters/settings']];
+const mastersTabs = () => {
+  const p = !!(S.mods.po && poCan('procurement', 'admin')), a = !!(S.mods.asset && canEdit());
+  return MASTER_TABS.filter(t => t[2] === 'p' ? p : t[2] === 'a' ? a : (p || a)).map(t => t[2] === 'x' ? [t[0], t[1], t[2], p ? '#/po/masters/items' : '#/assets'] : t);
+};
+const mastersHref = () => { const t = mastersTabs()[0]; return t ? t[3] : '#/settings/home'; };
+const mastersStrip = (active, sub) => `<div class="tabs2 mstrip">${mastersTabs().map(t => `<a class="chip ${t[0] === active ? 'on' : ''}" href="${t[3]}">${t[1]}</a>`).join('')}</div>` +
+  (active === 'items' && S.mods.po && poCan('procurement', 'admin') && S.mods.asset ? `<div class="seg segl" style="margin:0 0 10px"><a class="${sub === 'items' ? 'on' : ''}" href="#/po/masters/items">Items</a><a class="${sub === 'assets' ? 'on' : ''}" href="#/assets">Assets</a></div>` : '');
+const reportItems = () => [...(S.mods.po ? [{ k: 'proc', t: 'Procurement', h: '#/po/reports', g: 1 }] : []), ...(S.mods.asset ? [{ k: 'asset', t: 'Audit report', h: '#/report', g: 2 }, { k: 'areports', t: 'Asset alerts and reports', h: '#/areports', g: 2 }] : [])];
 function openItem(it) { go(it.h); }
 function subBar(title, items, active) {
   const bar = $('#subbar'); if (!bar) return;
@@ -226,11 +231,11 @@ function setNav() {
   document.body.classList.add('hasside');
   $('#nav').innerHTML = '';
   const link = (k, t, po) => `<a href="#/${k}" data-v="${k}">${esc(t)}${po ? `<span class="sbd" data-b="${k}"></span>` : ''}</a>`;
-  const assetHtml = S.mods.asset ? '<div class="sg">Asset Manager</div>' + TABS[S.profile.role].filter(([k]) => !['report', 'settings'].includes(k) && !(S.mods.po && k === 'audit')).map(([k, t]) => link(k, t, false)).join('') : '';
+  const assetHtml = S.mods.asset ? '<div class="sg">Asset Manager</div>' + TABS[S.profile.role].filter(([k]) => !['report', 'settings'].includes(k)).map(([k, t]) => link(k, t, false)).join('') : '';
   const manage = '<div class="sg">Manage</div>' + link('reports', 'Reports', false) + (setItems().length ? '<a href="#/settings/home" data-v="settings">Settings</a>' : '');
   const grp = ([g, items]) => `<div class="sg">${esc(g)}</div>` + items.map(([k, t]) => link(k, t, true)).join('');
   let h = '';
-  if (S.mods.po) { const gs = PO_SIDE(S.poRole), wi = gs.findIndex(g => g[0] === 'Workflow'); h = gs.slice(0, wi + 1).map(grp).join('') + assetHtml + gs.slice(wi + 1).map(grp).join('') + manage; }
+  if (S.mods.po) { const gs = PO_SIDE(S.poRole); let wi = gs.findIndex(g => g[0] === 'Accounts and stores'); if (wi < 0) wi = gs.findIndex(g => g[0] === 'Workflow'); h = gs.slice(0, wi + 1).map(grp).join('') + assetHtml + gs.slice(wi + 1).map(grp).join('') + manage; }
   else h = assetHtml + manage;
   $('#side').innerHTML = h;
   if (S.mods.po) poSideCounts();
@@ -273,11 +278,11 @@ async function route() {
   }
   if (!S.mods.asset) return go(landing());
   const v = parts[1], arg = parts[2];
-  if (v === 'masters' && S.lastV !== 'masters') TS.settings = mkTS();   // the structure tree always starts collapsed
+  if ((v === 'masters' || v === 'structure') && S.lastV !== v) TS.settings = mkTS();   // the structure tree always starts collapsed
   S.lastV = v;
-  const inSet = ['settings', 'masters', 'assets', 'asset', 'form', 'import', 'properties'].includes(v) && canEdit();
-  hi(inSet ? 'settings' : v === 'report' ? 'reports' : v === 'auditroom' ? (S.mods.po ? 'audit' : 'audit') : v);
-  if (inSet) subBar('Settings', setItems(), v === 'import' ? 'import' : 'masters'); else if (v === 'report') subBar('Reports', reportItems(), 'asset');
+  const inSet = ['settings', 'masters', 'structure', 'assets', 'asset', 'form', 'import', 'properties'].includes(v) && canEdit();
+  hi(inSet ? 'settings' : v === 'report' || v === 'areports' ? 'reports' : v === 'auditroom' ? (S.mods.po ? 'audit' : 'audit') : v);
+  if (inSet) subBar('Settings', setItems(), v === 'import' ? 'import' : v === 'structure' ? 'struct' : 'masters'); else if (v === 'report') subBar('Reports', reportItems(), 'asset'); else if (v === 'areports') subBar('Reports', reportItems(), 'areports');
   try {
     if (v === 'summary') await viewSummary();
     else if (v === 'assets') await viewAssets();
@@ -289,7 +294,9 @@ async function route() {
     else if (v === 'audit') await viewAudit();
     else if (v === 'auditroom') go('#/audit');
     else if (v === 'report') await viewReport();
+    else if (v === 'areports') await viewAssetReports(arg);
     else if (v === 'masters' && can('procurement', 'projects')) await viewMasters(arg);
+    else if (v === 'structure' && can('procurement', 'projects')) await viewStructure();
     else if (v === 'settings') go(mastersHref());
     else if (v === 'properties') go('#/assets');   // merged into the Assets tab
     else view.innerHTML = '<p>Page not available for your role.</p>';
@@ -346,8 +353,9 @@ async function viewSummary() {
   const head = (first, aud) => `<tr><th>${first}</th><th class="num">Total</th><th class="num">Working</th><th class="num">Repairable</th><th class="num">Damaged</th>${aud ? '<th class="num">Audited</th><th class="num">Not audited</th>' : ''}<th class="num">Cost</th></tr>`;
   const matrix = s.by_property.map(p => `<tr><td>${esc(p.name)}</td>${types.map(t => `<td class="num">${cell.get(p.id + '|' + t) || ''}</td>`).join('')}<td class="num"><b>${p.total}</b></td></tr>`).join('');
   const matrixU = s.unassigned.total ? `<tr><td><i>Unassigned</i></td>${types.map(t => `<td class="num">${cell.get('null|' + t) || ''}</td>`).join('')}<td class="num"><b>${s.unassigned.total}</b></td></tr>` : '';
+  const alertsHtml = await assetAlertsHtml();
   view.innerHTML = `
-    <div class="stats">
+    ${alertsHtml}<div class="stats">
       <div class="stat"><b>${s.total}</b><span>Total assets</span></div>
       <div class="stat"><b>${s.unassigned.total}</b><span>Unassigned (not placed yet)</span></div>
       <div class="stat"><b>${s.working}</b><span>Working</span></div>
@@ -435,7 +443,7 @@ async function viewAssets() {
     ${canEdit() && L.fp && L.fp !== '__none' ? '<button class="btn sec" id="lprint">Print labels for these</button>' : ''}
     <div class="tw"><table><thead id="thead"></thead><tbody id="rows"></tbody></table></div>
     <button class="btn sec" id="prev">Previous</button><button class="btn sec" id="next">Next</button></div>`;
-  if (canEdit()) view.insertAdjacentHTML('afterbegin', mastersStrip('assets'));
+  if (canEdit()) view.insertAdjacentHTML('afterbegin', mastersStrip('items', 'assets'));
   if ($('#add')) $('#add').onclick = () => go('#/form');
 
   const draw = async () => {
@@ -680,7 +688,7 @@ async function viewAssets() {
     renderSettings(real);
   };
   const renderSettings = real => {
-    $('#psettings').innerHTML = canEdit() ? '<p class="mute" style="margin:0 4px 10px">Add or edit properties, floors, rooms and categories in <a href="#/masters/struct">Masters</a>.</p>' : '';
+    $('#psettings').innerHTML = canEdit() ? '<p class="mute" style="margin:0 4px 10px">Add or edit properties, floors, rooms and categories in <a href="#/structure">Structure</a> or Masters.</p>' : '';
   };
   if ($('#lprint')) $('#lprint').onclick = async () => {
     try {
@@ -768,6 +776,7 @@ async function viewAsset(id) {
     ${assigned ? auditCard : assignCard}
     ${assigned ? `<div class="card"><h2>Audit history</h2><div class="tw"><table>${auHist || '<tr><td class="mute">Not audited yet.</td></tr>'}</table></div></div>` : ''}
     <div class="card"><h2>History</h2><div class="tw"><table>${hist || '<tr><td class="mute">No changes recorded yet.</td></tr>'}</table></div></div>`;
+  assetExtras(a).catch(fail);
   if (!a.active) view.insertAdjacentHTML('afterbegin', '<div class="card" style="border-top-color:#be123c"><b style="color:#be123c">This asset is deactivated.</b> It is hidden from lists, reports and printing. Procurement can reactivate it from Edit.</div>');
 
   if ($('#edit')) $('#edit').onclick = () => go('#/form/' + a.id);
@@ -2010,7 +2019,8 @@ async function renderStructure(root, o) {
 }
 
 /* ---------- Structure: List (tables and pop-up forms) ---------- */
-async function structList(box, reload) {
+async function structList(box, reload, o) {
+  o = o || {};
   const full = can('procurement');
   if (!['props', 'floors', 'rooms'].includes(SET.ltab)) SET.ltab = 'props';
   if (!SET.lprop || !propById(SET.lprop)) SET.lprop = (S.props[0] || {}).id || '';
@@ -2019,7 +2029,7 @@ async function structList(box, reload) {
   const propSel = `<div class="ph" style="margin:0 0 8px"><div class="pa" style="margin-left:0"><span class="mute">Property</span><select id="lpsel">${sorted.map(p => `<option value="${p.id}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}${p.active ? '' : ' (deactivated)'}</option>`).join('')}</select></div></div>`;
   const tog = (table, o) => `<button class="btn sec sm" data-tg="${table}:${o.id}:${o.active ? 0 : 1}">${o.active ? 'Deactivate' : 'Reactivate'}</button>`;
   const off = o => o.active ? '' : ' <span class="badge damaged">Deactivated</span>';
-  let html = `<div class="tabs2">${[['props', 'Properties'], ['floors', 'Floors'], ['rooms', 'Rooms']].map(t => `<button class="chip ${SET.ltab === t[0] ? 'on' : ''}" data-lt="${t[0]}">${t[1]}</button>`).join('')}</div>`;
+  let html = o.fixed ? '' : `<div class="tabs2">${[['props', 'Properties'], ['floors', 'Floors'], ['rooms', 'Rooms']].map(t => `<button class="chip ${SET.ltab === t[0] ? 'on' : ''}" data-lt="${t[0]}">${t[1]}</button>`).join('')}</div>`;
   if (SET.ltab === 'props') {
     html += `<div class="tw"><table><thead><tr><th>Property</th><th>Store location</th><th>Map pin / radius</th><th class="num">Floors</th><th class="num">Rooms</th><th class="num">Assets</th><th></th></tr></thead><tbody>${sorted.map(p => `<tr class="${p.active ? '' : 'off'}"><td>${esc(p.name)}${off(p)}</td><td>${esc(p.store_location || '-')}</td><td>${p.latitude != null ? 'Pin saved' : 'No pin'} &middot; ${p.audit_radius_m || 500} m</td><td class="num">${S.floors.filter(f => f.property_id === p.id).length}</td><td class="num">${S.rooms.filter(r => r.property_id === p.id).length}</td><td class="num">${(C.prop[p.id] || { total: 0 }).total}</td><td class="num">${full ? `<button class="btn sec sm" data-ep="${p.id}">Edit</button> ${tog('properties', p)}` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="mute">No properties yet.</td></tr>'}</tbody></table></div>`;
   } else if (SET.ltab === 'floors') {
@@ -2030,8 +2040,8 @@ async function structList(box, reload) {
     html += propSel + `<div class="tw"><table><thead><tr><th>Room</th><th>Floor</th><th>Room type</th><th class="num">Assets</th><th></th></tr></thead><tbody>${rs.map(r => `<tr class="${r.active ? '' : 'off'}"><td>${esc(r.name)}${off(r)}</td><td>${r.floor_id ? esc((floorById(r.floor_id) || {}).name || '-') : '<span class="mute">no floor</span>'}</td><td>${esc(tName(r.room_type_id))}</td><td class="num">${(C.room[r.id] || { total: 0 }).total}</td><td class="num"><button class="btn sec sm" data-er="${r.id}">Edit</button> ${tog('rooms', r)}</td></tr>`).join('') || '<tr><td colspan="5" class="mute">No rooms yet.</td></tr>'}</tbody></table></div>`;
   }
   box.innerHTML = html;
-  box.querySelectorAll('[data-lt]').forEach(b => b.onclick = () => { SET.ltab = b.dataset.lt; viewSettings(); });
-  if ($('#lpsel')) $('#lpsel').onchange = e => { SET.lprop = e.target.value; viewSettings(); };
+  box.querySelectorAll('[data-lt]').forEach(b => b.onclick = () => { SET.ltab = b.dataset.lt; reload(); });
+  if ($('#lpsel')) $('#lpsel').onchange = e => { SET.lprop = e.target.value; reload(); };
   box.querySelectorAll('[data-ep]').forEach(b => b.onclick = () => mProp(propById(b.dataset.ep), reload));
   box.querySelectorAll('[data-ef]').forEach(b => b.onclick = () => mFloorEdit(floorById(b.dataset.ef), reload));
   box.querySelectorAll('[data-er]').forEach(b => b.onclick = () => mRoomEdit(roomById(b.dataset.er), reload));
@@ -2043,18 +2053,32 @@ function resetList(o) { Object.assign(L, { page: 0, q: '', fp: '', ft: '', fs: '
 const SET = { tab: 'struct', view: lsGet('am_struct_view', 'visual'), ltab: 'props', lprop: '' };
 const natSort = (a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
 
+const LTABS = { props: 'Properties', floors: 'Floors', rooms: 'Rooms' };
 async function viewMasters(tab) {
   const full = can('procurement');
-  if (!['struct', 'company', 'rtypes', 'cats'].includes(tab)) tab = 'struct';
+  if (!['company', 'props', 'floors', 'rtypes', 'rooms', 'cats'].includes(tab)) tab = 'company';
   view.innerHTML = `${mastersStrip(tab)}<p class="mute" style="margin:0 4px 8px">Nothing is ever deleted here. Deactivate hides it everywhere; Reactivate brings it back. ${full ? '' : 'Company and property details can only be changed by Procurement.'}</p><div id="sbody"></div>`;
   const body = $('#sbody');
   const reload = async () => { await loadMaster(); S.types = null; await viewMasters(tab); };
   try {
-    if (tab === 'struct') await settingsStructure(body, full, reload);
-    else if (tab === 'company') settingsCompany(body, full, reload);
+    if (tab === 'company') settingsCompany(body, full, reload);
     else if (tab === 'rtypes') settingsRtypes(body, reload);
     else if (tab === 'cats') settingsCats(body, reload);
+    else {
+      SET.ltab = tab; if (!SET.lprop || !propById(SET.lprop)) SET.lprop = (S.props[0] || {}).id || '';
+      const add = tab === 'props' ? (full ? addBtn('lstadd', '+ Add property') : '') : addBtn('lstadd', tab === 'floors' ? '+ Add floors' : '+ Add rooms');
+      body.innerHTML = `<div class="card">${pageHead(LTABS[tab], add)}<div id="stbox"></div></div>`;
+      if ($('#lstadd')) $('#lstadd').onclick = () => { if (tab === 'props') mProp(null, reload); else if (!SET.lprop) fail(new Error('Add a property first')); else if (tab === 'floors') mFloors(SET.lprop, reload); else mRooms(SET.lprop, '', '', reload); };
+      await structList($('#stbox'), reload, { fixed: true });
+    }
   } catch (e) { fail(e); }
+}
+/* Structure: the visual Property > Floor > Room type > Room > Asset view (its own Settings entry) */
+async function viewStructure() {
+  const full = can('procurement');
+  view.innerHTML = '<div id="sbody"></div>';
+  const reload = async () => { await loadMaster(); S.types = null; await viewStructure(); };
+  try { await settingsStructure($('#sbody'), full, reload); } catch (e) { fail(e); }
 }
 
 async function settingsStructure(body, full, reload) {

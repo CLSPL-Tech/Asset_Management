@@ -48,7 +48,7 @@ async function evRender(entity, id) {
   if (error) { box.innerHTML = ''; return; }
   box.innerHTML = `<div class="card"><h3 style="margin-top:0">History</h3>${(data || []).map(l => `<div class="hist"><b>${esc(l.action)}</b> ${esc(l.detail || '')}<br><small class="mute">${esc(l.user_name)} - ${esc(fmtWhen(l.at))}</small></div>`).join('') || '<p class="mute">Nothing yet.</p>'}</div>`;
 }
-const sideBoxes = '<div id="flowbox"></div><div id="evbox"></div>';
+const sideBoxes = '<div id="flowbox"></div><div id="filesbox"></div><div id="evbox"></div>';
 
 /* ---------- a standard list: search, status chips, table ---------- */
 const WL = {};
