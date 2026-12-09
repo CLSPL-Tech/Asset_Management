@@ -198,7 +198,7 @@ const landing = () => S.mods.po ? '#/po/dash' : '#/' + TABS[S.profile.role][0][0
 const setItems = () => {
   const po = !!(S.mods && S.mods.po), pr = po && poCan('procurement', 'admin'), pa = po && poCan('admin'), ae = !!(S.mods && S.mods.asset) && canEdit(), ap = !!(S.mods && S.mods.asset) && can('procurement');
   return [
-    { k: 'flow', t: 'Approval settings', h: '#/po/flow', g: 1, ok: pa }, { k: 'masters', t: 'Masters', h: '#/po/masters', g: 1, ok: pr }, { k: 'companies', t: 'Billing companies', h: '#/po/companies', g: 1, ok: pr },
+    { k: 'flow', t: 'Approval settings', h: '#/po/flow', g: 1, ok: pa }, { k: 'masters', t: 'Masters', h: '#/po/masters', g: 1, ok: pr }, { k: 'vendors', t: 'Vendor onboarding', h: '#/po/vendors', g: 1, ok: pr }, { k: 'companies', t: 'Billing companies', h: '#/po/companies', g: 1, ok: pr },
     { k: 'users', t: 'Users', h: '#/users', g: 1, ok: pa || ap }, { k: 'check', t: 'Data check', h: '#/po/check', g: 1, ok: pa }, { k: 'signins', t: 'Sign-ins', h: '#/po/signins', g: 1, ok: pa },
     { k: 'struct', t: 'Structure', g: 2, ok: ae }, { k: 'company', t: 'Company', g: 2, ok: ae }, { k: 'rtypes', t: 'Room types', g: 2, ok: ae }, { k: 'cats', t: 'Asset categories', g: 2, ok: ae },
     { k: 'assets', t: 'Assets', h: '#/assets', g: 2, ok: ae }, { k: 'import', t: 'Import', h: '#/import', g: 2, ok: ae }].filter(x => x.ok);
@@ -213,7 +213,7 @@ function subBar(title, items, active) {
   bar.innerHTML = `<div class="sbar2"><b>${esc(title)}</b>${h}</div>`;
   bar.onclick = e => { const b = e.target.closest('[data-sk]'); const it = b && items.find(x => x.k === b.dataset.sk); if (it) openItem(it); };
 }
-const SET_PO_KEYS = ['flow', 'masters', 'companies', 'check', 'signins'];
+const SET_PO_KEYS = ['flow', 'masters', 'vendors', 'vendor', 'companies', 'check', 'signins'];
 function setNav() {
   if (S.navMod === 'shell') return; S.navMod = 'shell';
   $('#modname').textContent = S.mods.po ? 'Procurement' : 'Asset Manager';
@@ -260,7 +260,7 @@ async function route() {
     const sub = parts[2] || 'dash';
     if (sub === 'users') return go('#/users');
     hi(sub === 'reports' ? 'reports' : SET_PO_KEYS.includes(sub) ? 'settings' : 'po/' + (PO_NAVKEY[sub] || sub));
-    if (sub === 'reports') subBar('Reports', reportItems(), 'proc'); else if (SET_PO_KEYS.includes(sub)) subBar('Settings', setItems(), sub);
+    if (sub === 'reports') subBar('Reports', reportItems(), 'proc'); else if (SET_PO_KEYS.includes(sub)) subBar('Settings', setItems(), sub === 'vendor' ? 'vendors' : sub);
     poSideCounts();
     try { await poRoute(parts.slice(2)); } catch (e) { fail(e); }
     return;

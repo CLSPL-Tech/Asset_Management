@@ -1,9 +1,9 @@
 /* Procurement system - part 3: shared pieces (approval panel, lists, pickers), My approvals, Indent and Source (RFQ).
    Loaded after po.js / po2.js and before app.js. It uses the shared helpers from app.js (sb, S, $, esc, modal, ...) only when a function runs. */
 const rpc = async (name, args) => { const { data, error } = await sb.rpc(name, args || {}); if (error) throw error; return data; };
-const STEP_LABEL = { indent: 'Indent', award: 'Quotation award', po: 'PO / WO', receipt: 'Receipt / work done', payment: 'Invoice and payment', install: 'Install', discard: 'Discard' };
-const ENT_LABEL = { indent: 'Indent', rfq: 'RFQ', po: 'PO / WO', receipt: 'Receipt', invoice: 'Invoice', install: 'Install', discard: 'Discard' };
-const ENT_ROUTE = { indent: '#/po/indent/', rfq: '#/po/rfq/', po: '#/po/doc/', receipt: '#/po/receipt/', invoice: '#/po/invoice/', install: '#/po/install/', discard: '#/po/discard/' };
+const STEP_LABEL = { indent: 'Indent', award: 'Quotation award', po: 'PO / WO', receipt: 'Receipt / work done', payment: 'Invoice and payment', install: 'Install', discard: 'Discard', vendor: 'Vendor onboarding', advance: 'Advance payment certificate' };
+const ENT_LABEL = { indent: 'Indent', rfq: 'RFQ', po: 'PO / WO', receipt: 'Receipt', invoice: 'Invoice', install: 'Install', discard: 'Discard', vendor: 'Vendor' };
+const ENT_ROUTE = { indent: '#/po/indent/', rfq: '#/po/rfq/', po: '#/po/doc/', receipt: '#/po/receipt/', invoice: '#/po/invoice/', install: '#/po/install/', discard: '#/po/discard/', vendor: '#/po/vendor/' };
 const WFSTAT = { draft: 'Draft', submitted: 'Awaiting approval', approved: 'Approved', issued: 'Issued', void: 'Void', sourcing: 'Sourcing', ordered: 'Ordered', cancelled: 'Cancelled',
   open: 'Open', awarded: 'Awarded', part_paid: 'Part paid', paid: 'Paid', pending: 'Pending', rejected: 'Rejected' };
 const wfBadge = s => `<span class="badge wf-${esc(s)}">${esc(WFSTAT[s] || s)}</span>`;
@@ -233,6 +233,39 @@ async function poIndentPrint(id) {
   $('#pprint').onclick = () => { const t = document.title; document.title = d.indent_no; window.onafterprint = () => { document.title = t; window.onafterprint = null; }; window.print(); };
 }
 
+/* comparison chart as a printable page (LT Panels format) */
+async function poRfqPrint(id) {
+  await poLoad();
+  const [a, b, c, e, r] = await Promise.all([sb.from('po_rfqs').select('*').eq('id', id).maybeSingle(), sb.from('po_rfq_items').select('*').eq('rfq_id', id).order('line_no'),
+    sb.from('po_rfq_vendors').select('*').eq('rfq_id', id), sb.from('po_quotes').select('*').eq('rfq_id', id), sb.from('po_requests').select('id').eq('entity', 'rfq').eq('entity_id', id)]);
+  [a, b, c, e, r].forEach(x => { if (x.error) throw x.error; });
+  const d = a.data; if (!d) { view.innerHTML = '<div class="card">RFQ not found.</div>'; return; }
+  const items = b.data || [], vs = c.data || [], qs = e.data || [], eff = x => x.negotiated_rate != null ? numv(x.negotiated_rate) : numv(x.rate);
+  const q = (v, i) => qs.find(x => x.vendor_id === v && x.rfq_item_id === i);
+  const tot = v => items.reduce((s, it) => { const x = q(v, it.id); return s + (x ? numv(it.qty) * eff(x) : 0); }, 0);
+  const totG = v => items.reduce((s, it) => { const x = q(v, it.id); return s + (x ? numv(it.qty) * eff(x) * (1 + numv(it.gst) / 100) : 0); }, 0);
+  const { data: acts } = (r.data || []).length ? await sb.from('po_request_actions').select('level,user_name,action,at').in('request_id', r.data.map(x => x.id)).in('action', ['approved', 'ultimate']).order('at') : { data: [] };
+  const nm = vid => { const v = poVend(vid); return v ? v.name : '?'; }, pr = poProj(d.project_id) || {};
+  const sig = [['Prepared by', d.created_by_name], ['Approved by (VP / AVP)', (acts || []).filter(x => x.level === 1 || x.action === 'ultimate').map(x => x.user_name)[0] || ''], ['Approved by (Business Lead)', (acts || []).filter(x => x.level === 2).map(x => x.user_name)[0] || '']];
+  view.innerHTML = `<div class="ph noprint"><h2>${esc(d.rfq_no)} ${wfBadge(d.status)}</h2><div class="pa"><button class="btn sec" id="pback">&larr; Back</button><button class="btn" id="pprint">Print / Save as PDF</button></div></div>
+    <div class="podoc"><div class="ctr"><div class="big"><b>${esc(pr.company_name || 'Curated Living Solutions')}</b></div><div class="tag">COMPARATIVE STATEMENT OF QUOTATIONS</div></div>
+      <p><b>RFQ</b> : ${esc(d.rfq_no)} &nbsp; <b>Property</b> : ${esc(pr.name)} &nbsp; <b>For</b> : ${esc(d.title)}</p>
+      <table class="cmp"><thead><tr><th>#</th><th>Item</th><th>Unit</th><th class="r">Qty</th>${vs.map(v => `<th class="r">${esc(nm(v.vendor_id))}${d.awarded_vendor === v.vendor_id ? '<br>(recommended)' : ''}</th>`).join('')}</tr></thead><tbody>
+      ${items.map((it, n) => `<tr><td>${n + 1}</td><td>${esc(it.item_name)}</td><td>${esc(it.unit)}</td><td class="r">${esc(numv(it.qty))}</td>${vs.map(v => { const x = q(v.vendor_id, it.id); return `<td class="r">${x ? poMoney(x.rate) + (x.negotiated_rate != null ? `<br>negotiated ${poMoney(x.negotiated_rate)}` : '') : '-'}</td>`; }).join('')}</tr>`).join('')}
+      <tr><td colspan="4" class="r"><b>Total (before GST)</b></td>${vs.map(v => `<td class="r"><b>${poMoney(tot(v.vendor_id))}</b></td>`).join('')}</tr>
+      <tr><td colspan="4" class="r">Total including GST</td>${vs.map(v => `<td class="r">${poMoney(totG(v.vendor_id))}</td>`).join('')}</tr>
+      <tr><td colspan="4" class="r">Quote date</td>${vs.map(v => `<td class="r">${v.quote_date ? poDate(v.quote_date) : ''}</td>`).join('')}</tr>
+      <tr><td colspan="4" class="r">Contact</td>${vs.map(v => `<td class="r">${esc(v.contact)}</td>`).join('')}</tr>
+      <tr><td colspan="4" class="r">Quote reference</td>${vs.map(v => `<td class="r">${esc(v.quote_ref)}</td>`).join('')}</tr>
+      <tr><td colspan="4" class="r">Payment terms</td>${vs.map(v => `<td class="r">${esc(v.payment_terms)}</td>`).join('')}</tr></tbody></table>
+      <p><b>Recommended vendor</b> : ${d.awarded_vendor ? esc(nm(d.awarded_vendor)) : 'not yet chosen'}${d.recommend_note ? ` &nbsp; <b>Note</b> : ${esc(d.recommend_note)}` : ''}</p>
+      ${d.exception_reason ? `<p><b>Fewer than 3 quotes, reason</b> : ${esc(d.exception_reason)}</p>` : ''}
+      <table class="sig"><tr>${sig.map(s => `<td>${s[0]}<br><br>${esc(s[1])}</td>`).join('')}</tr></table>
+      <p class="mute">Printed ${esc(fmtWhen(new Date().toISOString()))}. Status: ${esc(WFSTAT[d.status] || d.status)}.</p></div>`;
+  $('#pback').onclick = () => go('#/po/rfq/' + id);
+  $('#pprint').onclick = () => { const t = document.title; document.title = d.rfq_no; window.onafterprint = () => { document.title = t; window.onafterprint = null; }; window.print(); };
+}
+
 /* ---------- Source: RFQ, quotes, comparison, award ---------- */
 const RF = { d: null, items: [], vendors: [], quotes: [], inv: [] };
 async function poRfqs() {
@@ -252,31 +285,38 @@ const rfDraftRows = () => RF.items.length ? RF.items.map((it, i) => `<tr data-i=
 async function poRfq(id) {
   await poLoad();
   const [a, b, c, e] = await Promise.all([sb.from('po_rfqs').select('*').eq('id', id).maybeSingle(), sb.from('po_rfq_items').select('*').eq('rfq_id', id).order('line_no'),
-    sb.from('po_rfq_vendors').select('vendor_id').eq('rfq_id', id), sb.from('po_quotes').select('*').eq('rfq_id', id)]);
+    sb.from('po_rfq_vendors').select('*').eq('rfq_id', id), sb.from('po_quotes').select('*').eq('rfq_id', id)]);
   [a, b, c, e].forEach(r => { if (r.error) throw r.error; });
   const d = a.data; if (!d) { view.innerHTML = '<div class="card">RFQ not found.</div>'; return; }
-  RF.d = d; RF.items = (b.data || []).map(x => ({ ...x })); RF.vendors = (c.data || []).map(x => x.vendor_id); RF.quotes = e.data || [];
+  RF.d = d; RF.items = (b.data || []).map(x => ({ ...x })); RF.vendors = (c.data || []).map(x => x.vendor_id); RF.vinfo = Object.fromEntries((c.data || []).map(x => [x.vendor_id, x])); RF.quotes = e.data || [];
   const proc = poCan('procurement', 'admin'), draft = d.status === 'draft' && proc, reload = () => poRfq(id).catch(fail);
   const acts = [];
   if (draft) acts.push('<button class="btn sec" id="rfsave">Save</button><button class="btn" id="rfopen">Open for quotes</button>');
   if (d.status === 'open' && proc) acts.push('<button class="btn" id="rfq-save">Save quotes</button>');
   if (['draft', 'open'].includes(d.status) && proc) acts.push('<button class="btn sec" id="rfcan">Cancel RFQ</button>');
   if (d.status === 'awarded' && proc) acts.push('<button class="btn" id="rfpo">Create PO / WO</button>');
+  if (d.status !== 'draft') acts.push('<button class="btn sec" id="rfprint">Comparison chart (print)</button>');
   const steps = [['draft', 'Draft'], ['open', 'Quotes'], ['submitted', 'Award approval'], ['awarded', 'Awarded'], ['ordered', 'Ordered']];
   const vName = vid => { const v = poVend(vid); return v ? v.name : '?'; };
   const q = (vid, iid) => RF.quotes.find(x => x.vendor_id === vid && x.rfq_item_id === iid);
-  const total = vid => RF.items.reduce((s, it) => { const x = q(vid, it.id); return s + (x ? numv(it.qty) * numv(x.rate) : 0); }, 0);
+  const eff = x => x.negotiated_rate != null ? numv(x.negotiated_rate) : numv(x.rate);
+  const total = vid => RF.items.reduce((s, it) => { const x = q(vid, it.id); return s + (x ? numv(it.qty) * eff(x) : 0); }, 0);
   const complete = vid => RF.items.every(it => q(vid, it.id));
   const compare = () => {
     if (!RF.vendors.length || !RF.items.length) return '<p class="mute">Add items and invite vendors first.</p>';
     const canEnter = d.status === 'open' && proc;
-    const low = it => { const r = RF.vendors.map(v => q(v, it.id)).filter(Boolean).map(x => numv(x.rate)); return r.length ? Math.min(...r) : null; };
+    const low = it => { const r = RF.vendors.map(v => q(v, it.id)).filter(Boolean).map(eff); return r.length ? Math.min(...r) : null; };
     const totals = RF.vendors.filter(complete).map(total), lowTot = totals.length ? Math.min(...totals) : null;
-    return `<div class="tw"><table class="cmp"><thead><tr><th>Item</th><th class="num">Qty</th>${RF.vendors.map(v => `<th class="num">${esc(vName(v))}${d.awarded_vendor === v ? ' <span class="badge po-issued">awarded</span>' : ''}</th>`).join('')}</tr></thead><tbody>
+    const vi = (v, f) => (RF.vinfo[v] || {})[f];
+    const infoRow = (label, f, type) => `<tr class="vinfo"><td colspan="2" class="num"><small>${label}</small></td>${RF.vendors.map(v => `<td>${canEnter ? `<input class="vin" data-v="${v}" data-f="${f}" type="${type || 'text'}" value="${esc(vi(v, f))}">` : `<small>${esc(f === 'quote_date' && vi(v, f) ? poDate(vi(v, f)) : vi(v, f)) || '-'}</small>`}</td>`).join('')}</tr>`;
+    return `<div class="tw"><table class="cmp"><thead><tr><th>Item</th><th class="num">Qty</th>${RF.vendors.map(v => `<th class="num">${esc(vName(v))}${d.awarded_vendor === v ? ' <span class="badge po-issued">recommended</span>' : ''}</th>`).join('')}</tr></thead><tbody>
       ${RF.items.map(it => { const lo = low(it); return `<tr><td><b>${esc(it.item_name)}</b><br><small class="mute">${esc(it.unit)}</small></td><td class="num">${esc(numv(it.qty))}</td>${RF.vendors.map(v => { const x = q(v, it.id);
-        return `<td class="num ${x && lo !== null && numv(x.rate) === lo && RF.vendors.length > 1 ? 'low' : ''}">${canEnter ? `<input class="qin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x ? esc(x.rate) : ''}" placeholder="rate">` : x ? poMoney(x.rate) : '-'}</td>`; }).join('')}</tr>`; }).join('')}
-      <tr class="tot"><td colspan="2" class="num"><b>Total (before GST)</b></td>${RF.vendors.map(v => `<td class="num ${complete(v) && totals.length > 1 && total(v) === lowTot ? 'low' : ''}"><b>${complete(v) ? poMoney(total(v)) : '<span class="mute">incomplete</span>'}</b>${d.status === 'open' && proc && complete(v) ? `<br><button class="btn sm" data-award="${v}">Award</button>` : ''}</td>`).join('')}</tr></tbody></table></div>
-      <p class="mute">The lowest rate in each row and the lowest complete total are shaded. Enter rates, press Save quotes, then Award to the chosen vendor.</p>`;
+        return `<td class="num ${x && lo !== null && eff(x) === lo && RF.vendors.length > 1 ? 'low' : ''}">${canEnter ? `<input class="qin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x ? esc(x.rate) : ''}" placeholder="quoted rate"><input class="nin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x && x.negotiated_rate != null ? esc(x.negotiated_rate) : ''}" placeholder="negotiated" title="Negotiated or recommended rate (leave empty if none)">` : x ? poMoney(x.rate) + (x.negotiated_rate != null ? `<br><small>negotiated <b>${poMoney(x.negotiated_rate)}</b></small>` : '') : '-'}</td>`; }).join('')}</tr>`; }).join('')}
+      <tr class="tot"><td colspan="2" class="num"><b>Total (before GST), at the negotiated rate where there is one</b></td>${RF.vendors.map(v => `<td class="num ${complete(v) && totals.length > 1 && total(v) === lowTot ? 'low' : ''}"><b>${complete(v) ? poMoney(total(v)) : '<span class="mute">incomplete</span>'}</b>${d.status === 'open' && proc && complete(v) ? `<br><button class="btn sm" data-award="${v}">Recommend this vendor</button>` : ''}</td>`).join('')}</tr>
+      ${infoRow('Quote date', 'quote_date', 'date')}${infoRow('Contact person and phone', 'contact')}${infoRow('Quote reference', 'quote_ref')}${infoRow('Payment terms', 'payment_terms')}
+      </tbody></table></div>
+      <p class="mute">The lowest effective rate in each row and the lowest complete total are shaded. Enter the quoted rate, and the negotiated rate if it changed. At least 3 vendors should quote every item; with fewer you must give a reason. The recommended vendor needs a quote date.</p>
+      ${d.exception_reason ? `<p class="flagnote"><b>Fewer than 3 quotes:</b> ${esc(d.exception_reason)}</p>` : ''}${d.recommend_note ? `<p class="mute"><b>Recommendation note:</b> ${esc(d.recommend_note)}</p>` : ''}`;
   };
   view.innerHTML = `<p class="crumbs"><a id="rcr">RFQs</a> / ${esc(d.rfq_no)}</p>${pageHead(`${esc(d.rfq_no)} ${wfBadge(d.status)}`, acts.join(''))}${d.status === 'cancelled' ? '<p class="err">Cancelled.</p>' : wfStepper(steps, d.status)}
     <div class="pdgrid"><div>
@@ -308,12 +348,18 @@ async function poRfq(id) {
     on3('rfsave', async () => { await save(); toast('Saved'); reload(); });
     on3('rfopen', async () => { await save(); await rpc('rfq_open', { p_id: d.id }); toast('Open for quotes'); reload(); });
   }
-  const gather = () => RF.vendors.map(v => ({ v, quotes: [...document.querySelectorAll(`.qin[data-v="${v}"]`)].map(x => ({ item_id: x.dataset.i, rate: numv(x.value) })) }));
-  on3('rfq-save', async () => { for (const g of gather()) await rpc('rfq_save_quotes', { p_rfq: d.id, p_vendor: g.v, p_quotes: g.quotes }); toast('Quotes saved'); reload(); });
+  const gather = () => RF.vendors.map(v => ({ v, quotes: [...document.querySelectorAll(`.qin[data-v="${v}"]`)].map(x => ({ item_id: x.dataset.i, rate: numv(x.value), negotiated: (document.querySelector(`.nin[data-v="${v}"][data-i="${x.dataset.i}"]`) || {}).value || '' })),
+    info: Object.fromEntries([...document.querySelectorAll(`.vin[data-v="${v}"]`)].map(x => [x.dataset.f, x.value])) }));
+  const saveAll = async () => { for (const g of gather()) { await rpc('rfq_save_quotes', { p_rfq: d.id, p_vendor: g.v, p_quotes: g.quotes }); await rpc('rfq_save_vendor_info', { p_rfq: d.id, p_vendor: g.v, p_info: g.info }); } };
+  on3('rfq-save', async () => { await saveAll(); toast('Quotes saved'); reload(); });
+  on3('rfprint', async () => go('#/po/rfqprint/' + d.id));
   view.querySelectorAll('[data-award]').forEach(b => { b.onclick = async () => { try {
-    for (const g of gather()) await rpc('rfq_save_quotes', { p_rfq: d.id, p_vendor: g.v, p_quotes: g.quotes });
-    if (!(await confirmBox('Award this RFQ to ' + vName(b.dataset.award) + '? It goes for approval.', 'Award', false))) return;
-    const r = await rpc('rfq_award', { p_id: d.id, p_vendor: b.dataset.award }); toast(submitMsg(r)); reload(); } catch (er) { fail(er); } }; });
+    await saveAll();
+    const { data: fresh, error: e1 } = await sb.from('po_quotes').select('vendor_id,rfq_item_id').eq('rfq_id', d.id); if (e1) throw e1;
+    const full = RF.vendors.filter(v => RF.items.every(it => fresh.some(x => x.vendor_id === v && x.rfq_item_id === it.id))).length;
+    modal({ title: 'Recommend ' + vName(b.dataset.award), save: 'Send for approval', body: `${full < 3 ? `<p class="err">Only ${full} vendor(s) quoted every item. At least 3 are expected.</p><label>Reason for going ahead (required)</label><textarea id="awr" rows="2"></textarea>` : ''}<label>Recommendation note (optional)</label><textarea id="awn" rows="2" placeholder="Why this vendor"></textarea><p class="mute">It goes for approval (set in Approval settings, step Quotation award).</p>`,
+      onSave: async () => { const r = await rpc('rfq_award', { p_id: d.id, p_vendor: b.dataset.award, p_reason: full < 3 ? mval('awr') : null, p_note: mval('awn') || null }); toast(submitMsg(r)); reload(); } });
+  } catch (er) { fail(er); } }; });
   on3('rfcan', async () => { if (!(await confirmBox('Cancel this RFQ?', 'Cancel RFQ'))) return; await rpc('rfq_cancel', { p_id: d.id }); reload(); });
   on3('rfpo', async () => modal({ title: 'Create the order', body: '<label>Type</label><select id="rpt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select><p class="mute">A draft is created for the awarded vendor with the quoted rates.</p>', save: 'Create draft',
     onSave: async () => { go('#/po/doc/' + await rpc('rfq_create_po', { p_id: d.id, p_type: mval('rpt') })); } }));

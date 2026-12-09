@@ -42,7 +42,7 @@ async function poReceipt(id) {
 async function poInvoices() {
   return wfList({ key: 'invoice', title: '5. Pay (invoices and payments)', hint: 'Book a supplier bill or an advance against an issued PO / WO. The 3-way match compares ordered, received and invoiced values; a mismatch is flagged to the approver, not blocked.', table: 'po_invoices',
     open: ['draft', 'submitted', 'approved', 'part_paid'], statuses: ['draft', 'submitted', 'approved', 'part_paid', 'paid'], route: '#/po/invoice/', newBtn: '+ New invoice', empty: 'No invoices yet.',
-    cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'], ['Match', r => r.match_flag ? '<span class="badge po-void" title="3-way match mismatch">Mismatch</span>' : '', '', 1], ['Status', r => wfBadge(r.status), '', 1]],
+    cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'], ['Match', r => r.match_flag ? '<span class="badge po-void" title="3-way match mismatch">Mismatch</span>' : '', '', 1], ['Accounts', r => r.handed_at ? 'Sent' : (['approved', 'part_paid', 'paid'].includes(r.status) ? '<span class="mute">not sent</span>' : '')], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Invoice against which order?', async id => { go('#/po/invoice/new-' + id); }) });
 }
 async function poInvoice(id) {
@@ -67,9 +67,12 @@ async function poInvoice(id) {
     ${(match.flags || []).map(f => `<p class="err">${esc(f)}</p>`).join('') || '<p class="mute">No mismatch.</p>'}<p class="mute">Tolerance ${esc(match.tolerance_pct)}%.</p></div>` : '';
   const acts = [];
   if (edit) acts.push(`<button class="btn sec" id="isave">Save</button>${isNew ? '' : '<button class="btn" id="isub">Submit for approval</button>'}`);
+  if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid', 'paid'].includes(d.status) && !d.handed_at) acts.push('<button class="btn sec" id="ihand">Send to Accounts</button>');
   if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push('<button class="btn" id="ipay">Record payment</button>');
   view.innerHTML = `<p class="crumbs"><a id="icr">Invoices</a> / ${isNew ? 'New' : esc(d.inv_no)}</p>${pageHead(isNew ? 'New invoice' : `${esc(d.inv_no)} ${wfBadge(d.status)}`, acts.join(''))}
     ${isNew ? '' : wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved'], ['part_paid', 'Part paid'], ['paid', 'Paid']], d.status)}
+    ${!isNew && d.handed_at ? `<p class="mute">Sent to Accounts by <b>${esc(d.handed_by_name)}</b> on ${esc(fmtWhen(d.handed_at))}${d.handover_note ? ' - ' + esc(d.handover_note) : ''}.</p>` : ''}
+    ${!isNew && d.kind === 'advance' ? '<p class="mute">Advance payment certificate: approved at the step "Advance payment certificate" (Approval settings), then sent to Accounts.</p>' : ''}
     ${!isNew && d.match_flag ? `<p class="err">3-way match flagged at submit: ${esc(d.match_flag)}</p>` : ''}
     <div class="pdgrid"><div>
       <div class="card"><div class="kv2"><div><label>Order</label><div class="ro"><b>${esc(base)}</b> ${doc ? esc(doc.doc_type) : ''}</div></div><div><label>Vendor</label><div class="ro">${esc(doc ? doc.vendor_name : '')}</div></div>
@@ -84,6 +87,7 @@ async function poInvoice(id) {
         <div class="trow grand"><span>Balance</span><b>${poMoney(bal)}</b></div></div>`}
     </div><div>${matchCard}${isNew ? '' : sideBoxes}</div></div>`;
   $('#icr').onclick = () => go('#/po/invoices');
+  on3('ihand', async () => modal({ title: 'Send to Accounts', save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea><p class="mute">This records the handover date and who sent it. It does not move any money.</p>', onSave: async () => { await rpc('invoice_handover', { p_id: d.id, p_note: mval('hnote') || null }); toast('Sent to Accounts'); reload(); } }));
   const head = () => ({ kind: mval('ikind'), inv_no: mval('ino'), inv_date: mval('idt'), taxable: numv(mval('itx')), gst: numv(mval('igs')), note: mval('inote') });
   on3('isave', async () => { const nid = await rpc('invoice_save', { p_id: isNew ? null : d.id, p_doc: isNew ? docId : d.document_id, p_head: head() }); toast('Saved'); if (isNew) go('#/po/invoice/' + nid); else reload(); });
   on3('isub', async () => { await rpc('invoice_save', { p_id: d.id, p_doc: d.document_id, p_head: head() }); toast(submitMsg(await rpc('invoice_submit', { p_id: d.id }))); reload(); });
@@ -238,4 +242,87 @@ async function poSignIns() {
   const rows = await rpc('po_sign_ins');
   view.innerHTML = `${pageHead('Sign-ins')}<p class="mute">Last sign-in of each person with an account.</p>
     <div class="tw"><table><thead><tr><th>Person</th><th>Email</th><th>PO / WO role</th><th>Last sign-in</th><th>Created</th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.full_name)}</b></td><td>${esc(r.email)}</td><td>${esc(r.po_role || '-')}</td><td>${r.last_sign_in ? esc(fmtWhen(r.last_sign_in)) : 'never'}</td><td>${esc(fmtWhen(r.created))}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+/* ---------- vendor onboarding ---------- */
+const VSEL = { st: 'all', q: '' };
+async function poVendors() {
+  if (!poCan('procurement', 'admin')) { view.innerHTML = '<div class="card">Only Procurement or Admin can onboard vendors.</div>'; return; }
+  const { data, error } = await sb.from('po_vendors').select('id,code,name,gstin,contact,phone,payment_terms,onboarding_status,confirmation_sent_at,active').order('name'); if (error) throw error;
+  const draw = () => {
+    const q = VSEL.q.toLowerCase(), rows = (data || []).filter(v => (VSEL.st === 'all' || v.onboarding_status === VSEL.st) && (!q || [v.code, v.name, v.gstin, v.contact].some(x => String(x || '').toLowerCase().includes(q))));
+    $('#vlb').innerHTML = rows.length ? `<div class="tw"><table><thead><tr><th>Vendor ID</th><th>Name</th><th>GSTIN</th><th>Contact</th><th>Payment terms</th><th>Status</th><th>Email</th></tr></thead><tbody>${rows.slice(0, 300).map(v => `<tr class="clk" data-id="${v.id}"><td class="nw">${esc(v.code)}</td><td><b>${esc(v.name)}</b></td><td>${esc(v.gstin)}</td><td>${esc(v.contact)} ${esc(v.phone)}</td><td>${esc(v.payment_terms)}</td><td>${wfBadge(v.onboarding_status)}</td><td>${v.onboarding_status === 'approved' ? (v.confirmation_sent_at ? 'Sent' : '<span class="mute">not sent</span>') : ''}</td></tr>`).join('')}</tbody></table></div>${rows.length > 300 ? '<p class="mute">Showing the first 300. Search to narrow.</p>' : ''}` : '<p class="mute">No vendors.</p>';
+  };
+  const n = s => (data || []).filter(v => v.onboarding_status === s).length;
+  view.innerHTML = `${pageHead('Vendor onboarding', '<button class="btn" id="vnew">+ Onboard new vendor</button>')}<p class="mute">A new vendor is entered here with bank details (typed twice) and the PAN, GST and cancelled cheque uploads. After approval it gets a Vendor ID and can be used on RFQs and orders. Vendors that existed before this screen are shown as Approved.</p>
+    <div class="filters"><input id="vq" placeholder="Search" value="${esc(VSEL.q)}">${[['all', 'All'], ['draft', 'Draft (' + n('draft') + ')'], ['submitted', 'In approval (' + n('submitted') + ')'], ['approved', 'Approved (' + n('approved') + ')']].map(([k, t]) => `<button class="chip ${VSEL.st === k ? 'on' : ''}" data-s="${k}">${t}</button>`).join('')}</div><div class="card" id="vlb"></div>`;
+  $('#vnew').onclick = () => go('#/po/vendor/new');
+  $('#vq').oninput = e => { VSEL.q = e.target.value; draw(); };
+  view.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => { VSEL.st = b.dataset.s; poVendors().catch(fail); }; });
+  $('#vlb').onclick = e => { const tr = e.target.closest('tr[data-id]'); if (tr) go('#/po/vendor/' + tr.dataset.id); };
+  draw();
+}
+async function poVendor(id) {
+  if (!poCan('procurement', 'admin')) { view.innerHTML = '<div class="card">Only Procurement or Admin can onboard vendors.</div>'; return; }
+  const isNew = id === 'new';
+  let v = {}, bk = {};
+  if (!isNew) {
+    const [a, b] = await Promise.all([sb.from('po_vendors').select('*').eq('id', id).maybeSingle(), sb.from('po_vendor_bank').select('*').eq('vendor_id', id).maybeSingle()]);
+    if (a.error) throw a.error; if (b.error) throw b.error;
+    v = a.data; bk = b.data || {};
+    if (!v) { view.innerHTML = '<div class="card">Vendor not found.</div>'; return; }
+  }
+  const status = isNew ? 'draft' : v.onboarding_status, edit = status === 'draft', reload = () => poVendor(id).catch(fail);
+  const fn = p => p ? String(p).split('/').pop().replace(/^(pan|gst|cheque)-\d+\./, '$1.') : '';
+  const mask = a => a ? 'XXXXXX' + String(a).slice(-4) : '-';
+  const docRow = (kind, label, path, need) => `<div class="doc"><b>${label}</b>${need ? '' : ' <span class="mute">(only if the vendor has a GSTIN)</span>'}<br>${path ? `<a href="#" data-view="${esc(path)}">View ${esc(fn(path))}</a>` : '<span class="mute">Not uploaded</span>'}${edit && !isNew ? `<br><input type="file" data-up="${kind}" accept=".pdf,.jpg,.jpeg,.png">` : ''}</div>`;
+  const inp = (idn, label, val, extra) => `<div><label>${label}</label>${edit ? `<input id="${idn}" value="${esc(val)}" ${extra || ''}>` : `<div class="ro">${esc(val) || '-'}</div>`}</div>`;
+  const acts = [];
+  if (edit) acts.push(`<button class="btn sec" id="vsave">Save draft</button>${isNew ? '' : '<button class="btn" id="vsub">Submit for approval</button>'}`);
+  const steps = [['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved']];
+  view.innerHTML = `<p class="crumbs"><a id="vcr">Vendor onboarding</a> / ${isNew ? 'New' : esc(v.name)}</p>${pageHead(isNew ? 'New vendor' : `${esc(v.name)} ${wfBadge(status)}`, acts.join(''))}${isNew ? '' : wfStepper(steps, status)}
+    ${status === 'approved' ? `<div class="card"><div class="trow grand"><span>Vendor ID</span><b>${esc(v.code)}</b></div><p class="mute">Approved by ${esc(v.approved_by_name)} on ${esc(v.approved_at ? fmtWhen(v.approved_at) : '')}. ${v.confirmation_sent_at ? 'Confirmation email opened on ' + esc(fmtWhen(v.confirmation_sent_at)) + '.' : 'The confirmation email has not been sent yet.'}</p>
+      <button class="btn" id="vmail">${v.confirmation_sent_at ? 'Send the confirmation again' : 'Send confirmation email'}</button><p class="mute">This opens your email program with the message filled in (Vendor ID and payment terms). Press Send there. The date is recorded when it opens.</p></div>` : ''}
+    <div class="pdgrid"><div>
+      <div class="card"><h3 style="margin-top:0">Vendor</h3><div class="kv2">
+        <div class="wide2"><label>Vendor name *</label>${edit ? `<input id="vn" value="${esc(v.name)}">` : `<div class="ro">${esc(v.name)}</div>`}</div>
+        ${inp('vg', 'GSTIN (NA if none)', v.gstin)}${inp('vp', 'PAN', v.pan)}${inp('vs', 'State', v.state)}${inp('vpt', 'Payment terms', v.payment_terms, 'placeholder="for example 30 days from invoice"')}
+        ${inp('vc', 'Contact person', v.contact)}${inp('vph', 'Phone', v.phone)}${inp('ve', 'Email (the confirmation goes here)', v.email)}
+        <div class="wide2"><label>Address</label>${edit ? `<textarea id="va" rows="2">${esc(v.address)}</textarea>` : `<div class="ro">${esc(v.address) || '-'}</div>`}</div></div></div>
+      <div class="card"><h3 style="margin-top:0">Bank details</h3>${edit ? '<p class="mute">Type the account number twice. Check it against the cancelled cheque.</p>' : ''}<div class="kv2">
+        ${inp('bh', 'Account holder name', bk.holder)}${inp('bb', 'Bank', bk.bank)}${inp('bbr', 'Branch', bk.branch)}${inp('bi', 'IFSC', bk.ifsc)}
+        ${edit ? `<div><label>Account number</label><input id="ba" value="${esc(bk.account)}" autocomplete="off"></div><div><label>Account number again</label><input id="ba2" value="${esc(bk.account)}" autocomplete="off"></div>` : `<div><label>Account number</label><div class="ro">${mask(bk.account)}</div></div>`}</div></div>
+      <div class="card"><h3 style="margin-top:0">Documents</h3>${isNew ? '<p class="mute">Save the draft first, then you can upload the PAN card, GST certificate and cancelled cheque (PDF, JPG or PNG, up to 5 MB each).</p>' : ''}
+        ${isNew ? '' : docRow('pan', 'PAN card', v.pan_file, true) + docRow('gst', 'GST certificate', v.gst_file, false) + docRow('cheque', 'Cancelled cheque', v.cheque_file, true)}</div>
+    </div><div>${isNew ? '' : sideBoxes}</div></div>`;
+  $('#vcr').onclick = () => go('#/po/vendors');
+  const head = () => ({ name: mval('vn'), gstin: mval('vg'), pan: mval('vp'), state: mval('vs'), payment_terms: mval('vpt'), contact: mval('vc'), phone: mval('vph'), email: mval('ve'), address: mval('va'), pan_file: v.pan_file, gst_file: v.gst_file, cheque_file: v.cheque_file });
+  const bank = () => ({ holder: mval('bh'), bank: mval('bb'), branch: mval('bbr'), ifsc: mval('bi'), account: mval('ba'), account_confirm: mval('ba2') });
+  const save = () => rpc('vendor_save', { p_id: isNew ? null : v.id, p_head: head(), p_bank: bank() });
+  on3('vsave', async () => { const nid = await save(); await poLoad(true); toast('Saved'); if (isNew) go('#/po/vendor/' + nid); else reload(); });
+  on3('vsub', async () => { await save(); const r = await rpc('vendor_submit', { p_id: v.id }); await poLoad(true); toast(submitMsg(r)); reload(); });
+  view.onclick = async e => {
+    const a = e.target.closest('[data-view]'); if (!a) return; e.preventDefault();
+    const w = window.open('', '_blank');
+    try { const { data, error } = await sb.storage.from('vendor-docs').createSignedUrl(a.dataset.view, 300); if (error) throw error; w.location = data.signedUrl; } catch (er) { if (w) w.close(); fail(er); }
+  };
+  view.onchange = async e => {
+    const f = e.target.closest('input[data-up]'); if (!f || !f.files[0]) return;
+    try {
+      const file = f.files[0], ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (!['pdf', 'jpg', 'jpeg', 'png'].includes(ext)) throw new Error('Use a PDF, JPG or PNG file.');
+      if (file.size > 5 * 1024 * 1024) throw new Error('The file is larger than 5 MB.');
+      const path = `${v.id}/${f.dataset.up}-${Date.now()}.${ext}`;
+      const { error } = await sb.storage.from('vendor-docs').upload(path, file, { contentType: file.type || undefined, upsert: false }); if (error) throw error;
+      await rpc('vendor_set_file', { p_id: v.id, p_kind: f.dataset.up, p_path: path });
+      toast('Uploaded'); const keep = { head: head(), bank: bank() }; v = { ...v, ...keep.head, [f.dataset.up + '_file']: path }; await save().catch(() => { }); reload();
+    } catch (er) { fail(er); f.value = ''; }
+  };
+  on3('vmail', async () => {
+    const body = `Dear ${v.contact || v.name},\n\nWe are pleased to confirm that ${v.name} is now registered as a vendor with Curated Living Solutions.\n\nVendor ID: ${v.code}\nPayment terms: ${v.payment_terms || '-'}\n\nPlease quote the Vendor ID on every quotation and invoice.\n\nRegards,\n${(S.profile && S.profile.full_name) || ''}`;
+    await rpc('vendor_mark_emailed', { p_id: v.id });
+    window.location.href = 'mailto:' + encodeURIComponent(v.email || '') + '?subject=' + encodeURIComponent('Vendor registration confirmed - ' + v.code) + '&body=' + encodeURIComponent(body);
+    setTimeout(reload, 800);
+  });
+  if (!isNew) { flowRender('vendor', v.id, reload).catch(() => { }); evRender('vendor', v.id); }
 }
