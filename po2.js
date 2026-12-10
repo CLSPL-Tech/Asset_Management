@@ -152,16 +152,8 @@ async function poReports() {
 }
 
 /* ---------- dashboard ---------- */
-function vbars(rows) {      // rows: [{label, value}] column chart (SVG), sized for a one-third-width card
-  if (!rows.length) return '<p class="mute">No data.</p>';
-  const W = 360, H = 240, pad = 8, base = H - 36, top = 50, max = Math.max(1, ...rows.map(r => r.value));
-  const step = (W - 2 * pad) / rows.length, bw = Math.min(34, step - 6);
-  const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Monthly spend"><line x1="${pad}" y1="${base}" x2="${W - pad}" y2="${base}" stroke="#E3D6C8"/>${rows.map((r, i) => {
-    const h = Math.max(3, (base - top) * r.value / max), x = pad + i * step + (step - bw) / 2, cx = x + bw / 2;
-    const m = /^(\d{4})-(\d{2})/.exec(String(r.label)), mon = m ? MN[Number(m[2]) - 1] || m[2] : String(r.label), yr = m ? m[1] : '';
-    return `<rect x="${x}" y="${base - h}" width="${bw}" height="${h}" rx="2" fill="#B5532D"><title>${esc(r.label)}: ${poMoney0(r.value)}</title></rect><text x="${cx}" y="${base + 13}" text-anchor="middle" font-size="11" fill="#1d2330">${esc(mon)}</text><text x="${cx}" y="${base + 26}" text-anchor="middle" font-size="9" fill="#667085">${esc(yr)}</text><text transform="translate(${cx + 3},${base - h - 5}) rotate(-90)" font-size="10" fill="#1d2330">${poShort(r.value)}</text>`; }).join('')}</svg>`;
-}
+const PO_MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function poMonthLabel(l) { const m = /^(\d{4})-(\d{2})/.exec(String(l)); return m ? (PO_MN[Number(m[2]) - 1] || m[2]) + ' ' + m[1] : String(l); }
 const PDASH = { from: '', to: '', vend: '', proj: '' };
 async function poDash() {
   await poLoad();
@@ -184,7 +176,7 @@ async function poDash() {
       <p class="mute">Spend counts the latest issued version of each PO / WO. The year is the document date (calendar year).</p>
       <div class="stats"><div class="stat"><b>${poShort(r.spend)}</b><span>Total spend</span></div><div class="stat"><b>${r.docs}</b><span>Documents</span></div><div class="stat"><b>${r.vendors}</b><span>Vendors</span></div><div class="stat"><b>${r.projects}</b><span>Projects</span></div><div class="stat"><b>${r.concentration}%</b><span>Top 5 vendor share</span></div>
       <div class="stat clk" id="dd"><b>${r.drafts}</b><span>Drafts</span></div><div class="stat clk" id="da"><b>${r.awaiting_issue}</b><span>Approved, to issue</span></div></div>
-      <div class="grid2"><div class="card"><h3 style="margin-top:0">Monthly spend</h3>${vbars((r.monthly || []).map(m => ({ label: m.month, value: Number(m.amount) })))}</div>
+      <div class="grid2"><div class="card"><h3 style="margin-top:0">Monthly spend</h3>${(r.monthly || []).length ? hbars((r.monthly || []).map(m => ({ label: poMonthLabel(m.month), segs: [[Number(m.amount), '#B5532D', 'Spend']], note: poShort(Number(m.amount)) }))) : '<p class="mute">No data.</p>'}</div>
       <div class="card"><h3 style="margin-top:0">Vendor share</h3>${tv.length ? donut(tv.slice(0, 8).map((v, i) => [v.name, poShort(v.amount), PALETTE[i % PALETTE.length]]).map((p, i) => [p[0], Number(tv[i].amount) ? p[1] : 0, p[2]]), poShort(r.spend), 'total') : '<p class="mute">No data.</p>'}</div>
       <div class="card"><h3 style="margin-top:0">Top vendors</h3>${tv.length ? hbars(tv.map(v => ({ label: v.name, segs: [[Number(v.amount), '#B5532D', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div>
       <div class="card"><h3 style="margin-top:0">Top projects</h3>${tp.length ? hbars(tp.map(v => ({ label: v.name, segs: [[Number(v.amount), '#111111', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div></div>
