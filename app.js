@@ -453,7 +453,7 @@ async function viewAssets() {
     if (error) return fail(error);
     $('#thead').innerHTML = `<tr>${sel ? '<th><input type="checkbox" id="selall" title="Tick all on this page"></th>' : ''}<th>Tag</th><th>Item</th><th>Size</th><th>Description</th><th>Property</th><th>Room</th><th>Status</th><th>Last audited</th><th>Warranty</th><th></th></tr>`;
     $('#count').textContent = count === 0 ? 'No assets match.' : `Showing ${from + 1}-${from + data.length} of ${count}`;
-    $('#rows').innerHTML = data.map(a => `<tr class="click" data-id="${a.id}">${sel ? `<td><input type="checkbox" class="sel" data-id="${a.id}" ${SEL.has(a.id) ? 'checked' : ''}></td>` : ''}<td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${esc(a.size)}</td><td>${esc(a.description)}</td><td>${esc(propName(a.property_id))}</td><td>${esc(roomLabel(a))}</td><td>${badge(a.status)}</td><td>${a.last_audited_at ? esc(new Date(a.last_audited_at).toLocaleDateString()) : '<span class="mute">-</span>'}</td><td>${esc(warrantyText(a))}</td><td class="nw">${a.property_id ? `<button class="btn sec sm" data-xf="${a.id}">Transfer</button>` : ''}</td></tr>`).join('');
+    $('#rows').innerHTML = data.map(a => `<tr class="click" data-id="${a.id}">${sel ? `<td><input type="checkbox" class="sel" data-id="${a.id}" ${SEL.has(a.id) ? 'checked' : ''}></td>` : ''}<td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${esc(a.size)}</td><td>${esc(a.description)}</td><td>${esc(propName(a.property_id))}</td><td>${esc(roomLabel(a))}</td><td>${badge(a.status)}</td><td>${a.last_audited_at ? esc(new Date(a.last_audited_at).toLocaleDateString()) : '<span class="mute">-</span>'}</td><td>${esc(warrantyText(a))}</td><td class="nw">${a.property_id && can('procurement') ? `<button class="btn sec sm" data-xf="${a.id}">Transfer</button>` : ''}</td></tr>`).join('');
     $('#prev').disabled = L.page === 0; $('#next').disabled = from + data.length >= count;
     if ($('#selall')) $('#selall').onchange = () => {
       document.querySelectorAll('#rows input.sel').forEach(c => { c.checked = $('#selall').checked; if (c.checked) SEL.add(c.dataset.id); else SEL.delete(c.dataset.id); });
@@ -732,13 +732,13 @@ async function viewAsset(id) {
       <div class="row"><div><label>New status</label><select id="ns">${STATUSES.map(s => `<option value="${s}" ${s === a.status ? 'selected' : ''}>${cap(s)}</option>`).join('')}</select></div>
       <div><label>Note (optional)</label><input id="sn"></div></div>
       <button class="btn" id="ss">Save status</button>
-      <h3>Transfer (physical location is different)</h3>
+      ${can('procurement') ? `<h3>Transfer (physical location is different)</h3>
       <div class="row"><div><label>To property</label><select id="tp">${S.props.map(p => `<option value="${p.id}" ${p.id === a.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
       <div><label>Floor</label><select id="tfl"></select></div>
       <div><label>Room type</label><select id="trt"></select></div>
       <div><label>To room / store</label><select id="tr"></select></div>
       <div><label>Note (optional)</label><input id="tn"></div></div>
-      <button class="btn" id="tt">Transfer</button>
+      <button class="btn" id="tt">Transfer</button>` : ''}
     </div>`;
   const assignCard = canEdit()
     ? `<div class="card"><h2>Assign this asset</h2>
@@ -802,8 +802,8 @@ async function viewAsset(id) {
     return;
   }
 
-  wirePlace({ p: 'tp', f: 'tfl', t: 'trt', r: 'tr', room: !a.in_store ? a.room_id : null, head: pid => { const p = propById(pid); return `<option value="STORE">Store${p && p.store_location ? ' - ' + esc(p.store_location) : ''}</option>`; } });
-  if (a.in_store && $('#tp').value === a.property_id) $('#tr').value = 'STORE';
+  if ($('#tp')) wirePlace({ p: 'tp', f: 'tfl', t: 'trt', r: 'tr', room: !a.in_store ? a.room_id : null, head: pid => { const p = propById(pid); return `<option value="STORE">Store${p && p.store_location ? ' - ' + esc(p.store_location) : ''}</option>`; } });
+  if ($('#tp') && a.in_store && $('#tp').value === a.property_id) $('#tr').value = 'STORE';
 
   /* Location check: runs when the asset opens. Audited OK is allowed only at the recorded property. */
   const runGeo = async () => {
@@ -823,6 +823,7 @@ async function viewAsset(id) {
     const other = near.find(x => x.p.id !== a.property_id);
     if (other) {
       geo.className = 'err'; geo.innerHTML = 'This asset is recorded at <b>' + esc(rp.name) + '</b>, but you are at <b>' + esc(other.p.name) + '</b>. It needs to be transferred before it can be audited.';
+      if (!can('procurement')) { xf.innerHTML = '<p class="mute">Only Procurement can transfer an asset. Ask Procurement to move it.</p>'; return; }
       const rooms = S.rooms.filter(r => r.property_id === other.p.id);
       xf.innerHTML = `<div class="row"><div><label>Transfer to ${esc(other.p.name)}: room / store</label><select id="xr"><option value="STORE">Store</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div></div><button class="btn" id="xgo">Transfer to ${esc(other.p.name)} now</button>`;
       $('#xgo').onclick = async () => {
@@ -859,7 +860,7 @@ async function viewAsset(id) {
       toast('Status updated'); route();
     } catch (e) { fail(e); }
   };
-  $('#tt').onclick = async () => {
+  if ($('#tt')) $('#tt').onclick = async () => {
     try {
       const toStore = $('#tr').value === 'STORE';
       const pos = await getPos(3000);
@@ -1320,7 +1321,7 @@ async function viewAudit() {
       <div><label>Room / area</label><select id="aroom"></select></div>
       <div><label>Asset</label><select id="aasset"></select></div>
     </div>
-    <div class="pa" style="margin:8px 0;justify-content:flex-start"><button class="btn" id="aaud" disabled>Audit</button><button class="btn sec" id="axfer" disabled>Transfer</button></div>
+    <div class="pa" style="margin:8px 0;justify-content:flex-start"><button class="btn" id="aaud" disabled>Audit</button>${can('procurement') ? '<button class="btn sec" id="axfer" disabled>Transfer</button>' : ''}</div>
     <div id="areader" style="display:none"></div><p class="mute" id="amsg"></p></div>
     <div class="card"><h3 style="margin-top:0">Audit progress</h3>
     <div class="row"><div><label>Count an asset as not audited if</label><select id="adays">
@@ -1343,7 +1344,7 @@ async function viewAudit() {
     if (AUD.room !== 'STORE' && !rs.some(r => r.id === AUD.room)) AUD.room = '';
     $('#aroom').innerHTML = '<option value="">Choose room...</option><option value="STORE" ' + (AUD.room === 'STORE' ? 'selected' : '') + '>Store</option>' + rs.map(r => `<option value="${r.id}" ${r.id === AUD.room ? 'selected' : ''}>${esc(r.name)}</option>`).join('');
   };
-  const btns = () => { const a = assets.find(x => x.id === AUD.asset); $('#aaud').disabled = !a; $('#axfer').disabled = !a; };
+  const btns = () => { const a = assets.find(x => x.id === AUD.asset); $('#aaud').disabled = !a; if ($('#axfer')) $('#axfer').disabled = !a; };
   const fillAssets = async () => {
     assets = [];
     if (!AUD.room) { $('#aasset').innerHTML = '<option value="">Choose a room first</option>'; btns(); return; }
@@ -1384,7 +1385,7 @@ async function viewAudit() {
   $('#aroom').onchange = () => { AUD.room = $('#aroom').value; AUD.asset = ''; fillAssets(); };
   $('#aasset').onchange = () => { AUD.asset = $('#aasset').value; btns(); };
   $('#adays').onchange = () => { AUD.days = $('#adays').value; fillAssets(); draw(); };
-  $('#axfer').onclick = () => { const a = assets.find(x => x.id === AUD.asset); if (a) transferDialog(a, async () => { S.types = null; await fillAssets(); draw(); }); };
+  if ($('#axfer')) $('#axfer').onclick = () => { const a = assets.find(x => x.id === AUD.asset); if (a) transferDialog(a, async () => { S.types = null; await fillAssets(); draw(); }); };
   let busy = false;
   $('#aaud').onclick = async () => {
     const a = assets.find(x => x.id === AUD.asset); if (!a) return;
@@ -1934,7 +1935,7 @@ async function renderStructure(root, o) {
   const bar = () => {
     const b = $('#rbar', root); if (!b) return;
     const n = st.pick.size;
-    b.innerHTML = ro || !n ? '' : `<b>${n} ticked</b><button class="btn sec sm" data-act="tmove">Move</button><button class="btn sec sm" data-act="tstatus">Change status</button>${canEdit() ? '<button class="btn sec sm" data-act="tprint">Print QR</button>' : ''}${can('procurement') ? '<button class="btn sec sm" data-act="tdeact">Deactivate</button>' : ''}<button class="lnk" data-act="tclear">Clear</button>`;
+    b.innerHTML = ro || !n ? '' : `<b>${n} ticked</b>${can('procurement') ? '<button class="btn sec sm" data-act="tmove">Move</button>' : ''}<button class="btn sec sm" data-act="tstatus">Change status</button>${canEdit() ? '<button class="btn sec sm" data-act="tprint">Print QR</button>' : ''}${can('procurement') ? '<button class="btn sec sm" data-act="tdeact">Deactivate</button>' : ''}<button class="lnk" data-act="tclear">Clear</button>`;
     const all = $('#pickall', root); if (all) { const boxes = [...root.querySelectorAll('input.pick')]; all.checked = boxes.length > 0 && boxes.every(c => c.checked); }
   };
 

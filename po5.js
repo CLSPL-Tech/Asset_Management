@@ -59,7 +59,8 @@ async function poInvoiceRA(id) {
     }
   }
   RA.lines = lines;
-  const f = doc ? (doc.gst_mode === 'none' || !doc.gst_mode ? 0 : 1) : 1;
+  const dm = doc ? ((await sb.from('po_documents').select('gst_mode,import_note').eq('id', doc.id).maybeSingle()).data || {}) : {};
+  const f = doc ? (dm.gst_mode === 'none' || (!dm.gst_mode && !dm.import_note) ? 0 : 1) : 1;
   const calc = () => {
     let gross = 0, gs = 0; RA.lines.forEach(l => { const q = numv(l.this_qty), a = q * numv(l.rate); gross += a; gs += a * numv(l.gst) / 100 * f; });
     const rp = numv(terms && terms.retention_pct), mp = numv(terms && terms.mobil_pct);
