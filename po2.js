@@ -152,12 +152,15 @@ async function poReports() {
 }
 
 /* ---------- dashboard ---------- */
-function vbars(rows) {      // rows: [{label, value}] simple column chart (SVG)
+function vbars(rows) {      // rows: [{label, value}] column chart (SVG), sized for a one-third-width card
   if (!rows.length) return '<p class="mute">No data.</p>';
-  const W = 640, H = 210, pad = 28, max = Math.max(1, ...rows.map(r => r.value)), bw = Math.min(46, (W - 2 * pad) / rows.length - 8);
-  const step = (W - 2 * pad) / rows.length;
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Monthly spend">${rows.map((r, i) => { const h = Math.max(2, (H - 60) * r.value / max), x = pad + i * step + (step - bw) / 2;
-    return `<rect x="${x}" y="${H - 28 - h}" width="${bw}" height="${h}" rx="3" fill="#B5532D"><title>${esc(r.label)}: ${poMoney0(r.value)}</title></rect><text x="${x + bw / 2}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#667085">${esc(r.label)}</text><text x="${x + bw / 2}" y="${H - 32 - h}" text-anchor="middle" font-size="10" fill="#1d2330">${poShort(r.value)}</text>`; }).join('')}</svg>`;
+  const W = 360, H = 240, pad = 8, base = H - 36, top = 50, max = Math.max(1, ...rows.map(r => r.value));
+  const step = (W - 2 * pad) / rows.length, bw = Math.min(34, step - 6);
+  const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Monthly spend"><line x1="${pad}" y1="${base}" x2="${W - pad}" y2="${base}" stroke="#E3D6C8"/>${rows.map((r, i) => {
+    const h = Math.max(3, (base - top) * r.value / max), x = pad + i * step + (step - bw) / 2, cx = x + bw / 2;
+    const m = /^(\d{4})-(\d{2})/.exec(String(r.label)), mon = m ? MN[Number(m[2]) - 1] || m[2] : String(r.label), yr = m ? m[1] : '';
+    return `<rect x="${x}" y="${base - h}" width="${bw}" height="${h}" rx="2" fill="#B5532D"><title>${esc(r.label)}: ${poMoney0(r.value)}</title></rect><text x="${cx}" y="${base + 13}" text-anchor="middle" font-size="11" fill="#1d2330">${esc(mon)}</text><text x="${cx}" y="${base + 26}" text-anchor="middle" font-size="9" fill="#667085">${esc(yr)}</text><text transform="translate(${cx + 3},${base - h - 5}) rotate(-90)" font-size="10" fill="#1d2330">${poShort(r.value)}</text>`; }).join('')}</svg>`;
 }
 const PDASH = { from: '', to: '', vend: '', proj: '' };
 async function poDash() {
