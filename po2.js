@@ -2,14 +2,14 @@
 /* Left sidebar of the PO module: [key, label, roles allowed or null for all, group] */
 const PO_SIDE = r => {
   const g = [
-    ['Overview', [['po/dash', 'Dashboard'], ['po/inbox', 'My approvals']]],
+    ['Overview', [['po/dash', 'Dashboard'], ['po/budget', 'Budget'], ['po/inbox', 'My approvals']]],
     ['Workflow', [['po/indents', '1. Indent'], ['po/rfqs', '2. Source'], ['po/docs', '3. Procure (PO / WO)'], ['po/receipts', '4. Receive'], ['po/invoices', '5. Pay'], ['po/installs', '6. Install'],
       ['po/discards', '7. Discard']]],
     ['Accounts and stores', [['po/handover', 'Accounts handover'], ['po/stock', 'Inventory'], ['po/mtos', 'Material transfer']]],
   ];
   return g;
 };
-const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', raprint: 'invoices', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'handover', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards' };
+const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', raprint: 'invoices', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'handover', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards', budget: 'budget' };
 async function poRoute(a) {
   if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
   const [p, x, y] = a, proc = poCan('procurement', 'admin');
@@ -19,6 +19,7 @@ async function poRoute(a) {
   if (p === 'print') return poPrint(x);
   if (p === 'adv') return poAdvance(x, y);
   if (p === 'raprint') return poRaPrint(x);
+  if (p === 'budget') return poBudget();
   if (p === 'reports') return poReports();
   if (p === 'inbox') return poInbox();
   if (p === 'indents') return poIndents();
@@ -69,7 +70,7 @@ function poCertHtml(d, ctx, calc, f) {
     <div class="cline"></div><div class="chd">Claim Summary</div>
     <table class="ctab">${rows.map((r, i) => `<tr><td class="desc">${esc(r[0])}</td><td class="dots">............................</td><td>Rs.</td><td class="val" style="font-weight:${i === 11 ? 700 : 400}">${poMoney(r[1])}</td></tr>`).join('')}</table>
     <div class="amount"><b>Amount certified in words:</b><br>${esc(poWords(calc.net))}</div>
-    <div style="margin-top:10px"><b>REMARKS:</b><ol><li>Any statutory deductions required to be made apart from the above shall be made at Accounts Department</li><li>Payments made to be verified for correctness</li><li>All transactions in Indian Rupees</li></ol></div>
+    <div style="margin-top:10px"><b>REMARKS:</b><ol><li>Any statutory deductions required to be made apart from the above shall be made at Accounts Department</li><li>Payments made to be verified for correctness</li><li>All transactions in Indian Rupees</li>${Number(calc.advance_gst_due) > 0 ? `<li>The advance above excludes GST. GST of Rs. ${poMoney(calc.advance_gst_due)} is payable additionally on the invoice, and the balance in line 11 allows for it.</li>` : ''}</ol></div>
     <div class="cbox"><b>Any Specific Comments to Accounts Department :</b></div>
     <table class="sig"><tr><td>Prepared By</td><td>Recommended For P.O</td><td>Recommended For Payment</td><td>Approved For Payment</td></tr><tr><td><div class="sl"></div></td><td><div class="sl"></div></td><td><div class="sl"></div></td><td><div class="sl"></div></td></tr><tr><td>Date</td><td>Date</td><td>Date</td><td>Date</td></tr></table></div>`;
 }
@@ -165,6 +166,7 @@ async function poDash() {
     const { data: r, error } = await sb.rpc('po_dashboard', { p_from: PDASH.from || null, p_to: PDASH.to || null, p_vendor: PDASH.vend || null, p_project: PDASH.proj || null }); if (error) throw error;
     const tv = r.top_vendors || [], tp = r.top_projects || [];
     const ds = await rpc('po_dash_status', { p_project: PDASH.proj || null });
+    let bs = null; try { bs = await rpc('po_budget_summary', { p_fy: poFyNow(), p_project: PDASH.proj || null }); } catch (e) { bs = null; }
     const ex = await rpc('po_dash_expense', { p_from: PDASH.from || null, p_to: PDASH.to || null, p_vendor: PDASH.vend || null, p_project: PDASH.proj || null });
     const tiles = [['quotation', 'Quotation', '#/po/rfqs'], ['order_pending', 'Order pending', '#/po/indents'], ['order_approval', 'Order approval pending', '#/po/docs', 'submitted'], ['cert_pending', 'Payment certificate pending', '#/po/invoices'],
       ['pay_pending', 'Payment pending', '#/po/invoices'], ['delivery_pending', 'Delivery pending', '#/po/receipts'], ['install_pending', 'Installation pending', '#/po/installs']];
@@ -173,6 +175,7 @@ async function poDash() {
       <div class="card"><h3 style="margin-top:0">CAPEX vs OPEX</h3>${hbars(cx.map(c => ({ label: c[0], segs: [[c[1], c[2], c[0]]], note: poShort(c[1]) })))}</div>
       <div class="card"><h3 style="margin-top:0">CAPEX and OPEX by project</h3>${(ex.by_project || []).length ? `<div style="max-height:420px;overflow:auto">${hbars(ex.by_project.map(p => ({ label: p.name, segs: [[Number(p.capex), '#B5532D', 'CAPEX'], [Number(p.opex), '#111111', 'OPEX'], [Number(p.other), '#9a8f7d', 'Not set']], note: poShort(p.total) })))}</div><p class="mute"><span style="color:#B5532D">&#9632;</span> CAPEX &nbsp; <span style="color:#111111">&#9632;</span> OPEX &nbsp; <span style="color:#9a8f7d">&#9632;</span> Expense type not set</p>` : '<p class="mute">No data.</p>'}</div>
       <div class="card"><h3 style="margin-top:0">Expenses by year</h3>${(ex.by_year || []).length ? `<div class="tw"><table><thead><tr><th>Year</th><th class="num">CAPEX</th><th class="num">OPEX</th><th class="num">Not set</th><th class="num">Total</th></tr></thead><tbody>${ex.by_year.map(y => `<tr><td><b>${y.year == null ? 'No date' : y.year}</b></td><td class="num">${poMoney0(y.capex)}</td><td class="num">${poMoney0(y.opex)}</td><td class="num">${poMoney0(y.other)}</td><td class="num"><b>${poMoney0(y.total)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No data.</p>'}</div>
+      ${poBudgetCard(bs)}
       <p class="mute">Spend counts the latest issued version of each PO / WO. The year is the document date (calendar year).</p>
       <div class="stats"><div class="stat"><b>${poShort(r.spend)}</b><span>Total spend</span></div><div class="stat"><b>${r.docs}</b><span>Documents</span></div><div class="stat"><b>${r.vendors}</b><span>Vendors</span></div><div class="stat"><b>${r.projects}</b><span>Projects</span></div><div class="stat"><b>${r.concentration}%</b><span>Top 5 vendor share</span></div>
       <div class="stat clk" id="dd"><b>${r.drafts}</b><span>Drafts</span></div><div class="stat clk" id="da"><b>${r.awaiting_issue}</b><span>Approved, to issue</span></div></div>
@@ -197,8 +200,8 @@ const PMS = {
     fields: [['code', 'Item code', 'text', 1], ['name', 'Name', 'text', 1], ['category', 'Category'], ['size', 'Size'], ['make', 'Make / brand'], ['warranty', 'Warranty (for example 1 year)'], ['hsn', 'HSN / SAC'], ['unit', 'Unit'], ['gst', 'GST %', 'number'], ['specification', 'Specification', 'area'], ['description', 'Description', 'area']],
     map: { code: ['item code', 'code'], category: ['gift items', 'category'], name: ['item name', 'name'], description: ['item description', 'description'], hsn: ['hsn/sac', 'hsn', 'hsn code'], unit: ['unit', 'uom'], gst: ['gst', 'gst %', 'gst%'], size: ['size'], make: ['make', 'brand'], warranty: ['warranty'], specification: ['specification', 'specs', 'spec'] }, req: ['code', 'name'] },
   projects: { title: 'Projects', table: 'po_projects', list: () => PO.projects, cols: [['code', 'Code'], ['name', 'Name'], ['company_name', 'Company'], ['gstin', 'GSTIN'], ['state', 'State'], ['incharge', 'In-charge']], conflict: 'name',
-    fields: [['name', 'Project name', 'text', 1], ['code', 'Project code (used in numbers)', 'text', 1], ['company_name', 'Company name'], ['gstin', 'Company GSTIN (NA if none)'], ['pan', 'Company PAN'], ['city', 'City'], ['state', 'State'], ['incharge', 'Site in-charge'], ['incharge_phone', 'In-charge phone'], ['expense_type', 'Expense type'], ['budget', 'Budget', 'number'], ['address', 'Work address', 'area']],
-    map: { name: ['project name', 'name'], city: ['city / location', 'city'], company_name: ['company name'], gstin: ['mapped gstin', 'gstin'], pan: ['pan'], address: ['full work address', 'address'], state: ['state'], code: ['project code', 'code'], budget: ['budget'], expense_type: ['expense type'], incharge: ['project incharge', 'incharge'] }, req: ['name', 'code'] }
+    fields: [['name', 'Project name', 'text', 1], ['code', 'Project code (used in numbers)', 'text', 1], ['company_name', 'Company name'], ['gstin', 'Company GSTIN (NA if none)'], ['pan', 'Company PAN'], ['city', 'City'], ['state', 'State'], ['incharge', 'Site in-charge'], ['incharge_phone', 'In-charge phone'], ['expense_type', 'Expense type'], ['budget', 'Budget', 'number'], ['address', 'Work address', 'area'], ['store_location', 'Store location (asset audit)'], ['latitude', 'Latitude', 'number'], ['longitude', 'Longitude', 'number'], ['audit_radius_m', 'Audit radius (metres)', 'number']],
+    map: { name: ['project name', 'name'], city: ['city / location', 'city'], company_name: ['company name'], gstin: ['mapped gstin', 'gstin'], pan: ['pan'], address: ['full work address', 'address'], state: ['state'], code: ['project code', 'code'], budget: ['budget'], expense_type: ['expense type'], incharge: ['project incharge', 'incharge'], store_location: ['store location'], latitude: ['latitude'], longitude: ['longitude'], audit_radius_m: ['audit radius'] }, req: ['name', 'code'] }
 };
 const PMT = { tab: 'vendors', q: '', page: 0, off: false };
 const PM_TABS = [['vendors', 'Vendors'], ['items', 'Items'], ['projects', 'Projects'], ['terms', 'Terms'], ['settings', 'Settings']];
@@ -262,7 +265,14 @@ function poSettingsMaster(box) {
     ${can_ ? '<button class="btn" id="ssave">Save</button>' : '<p class="mute">Only an admin can change these.</p>'}</div>
     <div class="card" style="max-width:560px"><h3 style="margin-top:0">Save certificate PDFs to Google Drive</h3><p class="mute">Paste the web app address and key from the Apps Script set up in the Drive account that should hold the PDFs. See SETUP.md.</p>
     <label>Script web app URL</label><input id="ds1" value="${esc(s.drive_script_url)}" ${can_ ? '' : 'disabled'}><label>Script key</label><input id="ds2" value="${esc(s.drive_script_key)}" ${can_ ? '' : 'disabled'}>
-    ${can_ ? '<button class="btn" id="dsave">Save</button>' : ''}</div>`;
+    ${can_ ? '<button class="btn" id="dsave">Save</button>' : ''}</div>
+    <div class="card" style="max-width:560px"><h3 style="margin-top:0">Budget control</h3><p class="mute">What happens when a PO / WO would take a project over its yearly CAPEX or OPEX budget. Orders for projects with no budget are never stopped.</p>
+    <select id="bc1" ${can_ ? '' : 'disabled'}>${[['warn', 'Warn, and let the user go on'], ['block', 'Block submitting'], ['ignore', 'Do not check']].map(o => `<option value="${o[0]}" ${(s.budget_control || 'warn') === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>
+    ${can_ ? '<button class="btn" id="bcsave">Save</button>' : ''}</div>`;
+  const bcs = $('#bcsave'); if (bcs) bcs.onclick = async () => {
+    const { error } = await sb.from('po_settings').upsert([{ key: 'budget_control', value: mval('bc1') }]); if (error) return fail(error);
+    await poLoad(true); toast('Saved');
+  };
   const b = $('#ssave'); if (b) b.onclick = async () => {
     const { error } = await sb.from('po_settings').upsert([{ key: 'sanctioned_by', value: mval('ss1') }, { key: 'authorised_signatory', value: mval('ss2') }]); if (error) return fail(error);
     await poLoad(true); toast('Saved');
@@ -334,3 +344,76 @@ function poParseRows(cfg, raw) {
   return { rows: [...seen.values()], skipped, dups };
 }
 
+
+/* ---------- Budget (per project, CAPEX and OPEX, financial year April to March) ---------- */
+const PB = { fy: null, proj: '', basis: 'ytd' };
+const PB_MONTHS = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
+const poFyNow = () => { const d = new Date(); return d.getFullYear() - (d.getMonth() < 3 ? 1 : 0); };
+const poFyLabel = fy => fy + '-' + String(fy + 1).slice(2);
+const pbN = v => Number(v) || 0;
+const pbCls = (used, has) => has && used > 100 ? ' class="err"' : '';
+/* small table for the dashboard: month to date, year to date, full year, per CAPEX / OPEX */
+function poBudgetCard(b) {
+  if (!b) return '';
+  const t = (b.totals || []).filter(x => x.et === 'CAPEX' || x.et === 'OPEX');
+  const body = t.length ? `<div class="tw"><table><thead><tr><th>Type</th><th class="num">Budget (this month)</th><th class="num">Committed (this month)</th><th class="num">Budget (to date)</th><th class="num">Committed (to date)</th><th class="num">Actual (to date)</th><th class="num">Budget (full year)</th><th class="num">Available</th></tr></thead><tbody>${t.map(x => `<tr><td><b>${esc(x.et)}</b></td><td class="num">${poShort(x.budget_mtd)}</td><td class="num">${poShort(x.committed_mtd)}</td><td class="num">${poShort(x.budget_ytd)}</td><td class="num">${poShort(x.committed_ytd)}</td><td class="num">${poShort(x.actual_ytd)}</td><td class="num">${poShort(x.budget_year)}</td><td class="num${pbN(x.budget_year) - pbN(x.committed_year) < 0 && pbN(x.budget_year) > 0 ? ' err' : ''}">${pbN(x.budget_year) > 0 ? poShort(pbN(x.budget_year) - pbN(x.committed_year)) : '-'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No budget or spend for this financial year yet.</p>';
+  return `<div class="card"><div class="ph"><h3 style="margin:0">Budget, FY ${esc(b.fy_label)}</h3><div class="pa"><a href="#/po/budget">Open budget</a></div></div>${body}<p class="mute">Committed is the latest issued PO / WO value; actual is approved certificates and bills. Available is the full-year budget less committed.</p></div>`;
+}
+async function poBudget() {
+  await poLoad();
+  if (PB.fy == null) PB.fy = poFyNow();
+  const proc = poCan('procurement', 'admin');
+  view.innerHTML = pageHead('Budget', proc ? '<button class="btn" id="bset">+ Set budget</button>' : '') + `<div class="card"><div class="filters">
+    <button class="btn sec sm" id="bfp">&larr;</button> <b id="bfy"></b> <button class="btn sec sm" id="bfn">&rarr;</button>
+    <select id="bpr"><option value="">All projects</option>${PO.projects.filter(p => p.active).map(p => `<option value="${p.id}" ${PB.proj === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <div class="seg" id="bbs"><button data-b="month">This month</button><button data-b="ytd">Year to date</button><button data-b="year">Full year</button></div></div></div><div id="bres"><p class="mute">Loading...</p></div>`;
+  const load = async () => {
+    $('#bfy').textContent = 'FY ' + poFyLabel(PB.fy) + ' (April ' + PB.fy + ' to March ' + (PB.fy + 1) + ')';
+    $('#bbs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.b === PB.basis));
+    const b = await rpc('po_budget_summary', { p_fy: PB.fy, p_project: PB.proj || null });
+    const k = PB.basis === 'month' ? 'mtd' : PB.basis === 'ytd' ? 'ytd' : 'year';
+    const lbl = PB.basis === 'month' ? (b.current ? 'this month' : 'no current month in this year') : PB.basis === 'ytd' ? 'to date' : 'full year';
+    const row = r => { const bud = pbN(r['budget_' + k]), com = pbN(r['committed_' + k]), act = pbN(r['actual_' + k]), used = bud > 0 ? Math.round(100 * com / bud) : 0;
+      return `<tr><td>${esc(r.name)}</td><td>${esc(r.et)}</td><td class="num">${bud ? poMoney0(bud) : '<span class="mute">none</span>'}</td><td class="num">${poMoney0(com)}</td><td class="num">${poMoney0(act)}</td><td class="num${bud > 0 && bud - com < 0 ? ' err' : ''}">${bud > 0 ? poMoney0(bud - com) : '-'}</td><td class="num"><span${pbCls(used, bud > 0)}>${bud > 0 ? used + '%' : '-'}</span></td><td class="num">${proc && (r.et === 'CAPEX' || r.et === 'OPEX') ? `<button class="btn sec sm" data-be="${r.project_id}:${r.et}">${pbN(r.budget_year) ? 'Edit' : 'Set'}</button>` : ''}</td></tr>`; };
+    const tot = (b.totals || []).filter(x => x.et === 'CAPEX' || x.et === 'OPEX');
+    $('#bres').innerHTML = `<div class="stats">${tot.map(x => { const bud = pbN(x['budget_' + k]), com = pbN(x['committed_' + k]); return `<div class="stat"><b>${poShort(com)}</b><span>${esc(x.et)} committed of ${bud ? poShort(bud) : 'no budget'} (${lbl})</span></div>`; }).join('') || '<div class="stat"><b>-</b><span>No data</span></div>'}</div>
+      <div class="card">${(b.rows || []).length ? `<div class="tw"><table><thead><tr><th>Project</th><th>Type</th><th class="num">Budget (${lbl})</th><th class="num">Committed</th><th class="num">Actual</th><th class="num">Left</th><th class="num">Used</th><th></th></tr></thead><tbody>${b.rows.map(row).join('')}</tbody></table></div>` : '<p class="mute">No budget or spend for this financial year. ' + (proc ? 'Use "Set budget" to add one.' : '') + '</p>'}
+      <p class="mute">Committed is the latest issued PO / WO value, by document date. Actual is approved certificates and bills (net payable), by bill date. Left is budget less committed. Orders with no CAPEX / OPEX appear as "Not set". The financial year runs April to March.</p></div>`;
+    $('#bres').querySelectorAll('[data-be]').forEach(x => x.onclick = () => { const [p, t] = x.dataset.be.split(':'); poBudgetEdit(p, t, load); });
+  };
+  $('#bfp').onclick = () => { PB.fy--; load().catch(fail); };
+  $('#bfn').onclick = () => { PB.fy++; load().catch(fail); };
+  $('#bpr').onchange = e => { PB.proj = e.target.value; load().catch(fail); };
+  $('#bbs').onclick = e => { const x = e.target.closest('[data-b]'); if (x) { PB.basis = x.dataset.b; load().catch(fail); } };
+  if ($('#bset')) $('#bset').onclick = () => poBudgetEdit(PB.proj || '', 'CAPEX', load);
+  await load();
+}
+function poBudgetEdit(projId, type, after) {
+  const fy = PB.fy == null ? poFyNow() : PB.fy;
+  const fill = async () => {
+    const p = $('#bep').value, t = $('#bet').value; if (!p) { PB_MONTHS.forEach((m, i) => { $('#bm' + i).value = ''; }); $('#bt').value = ''; return; }
+    const { data, error } = await sb.from('po_budget_months').select('month_no,amount').eq('project_id', p).eq('fy', fy).eq('expense_type', t);
+    if (error) return fail(error);
+    const m = {}; (data || []).forEach(r => { m[r.month_no] = Number(r.amount); });
+    PB_MONTHS.forEach((x, i) => { $('#bm' + i).value = m[i + 1] ? m[i + 1] : ''; });
+    $('#bt').value = (data || []).length ? (data || []).reduce((n, r) => n + Number(r.amount), 0) : '';
+  };
+  modal({ title: 'Budget, FY ' + poFyLabel(fy), save: 'Save budget', after,
+    body: `<div class="row"><div><label>Project</label><select id="bep"><option value="">Choose project</option>${PO.projects.filter(p => p.active).map(p => `<option value="${p.id}" ${p.id === projId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+      <div><label>Type</label><select id="bet"><option ${type === 'CAPEX' ? 'selected' : ''}>CAPEX</option><option ${type === 'OPEX' ? 'selected' : ''}>OPEX</option></select></div>
+      <div><label>Year total (Rs.)</label><input id="bt" type="number" min="0" step="any"></div></div>
+      <button class="btn sec sm" id="bsp" type="button" style="margin:6px 0">Spread the year total equally</button>
+      <div class="row">${PB_MONTHS.map((m, i) => `<div><label>${m} ${i < 9 ? fy : fy + 1}</label><input id="bm${i}" type="number" min="0" step="any"></div>`).join('')}</div>
+      <p class="mute">Enter the amount for each month, or spread the year total equally and then change single months. Leave a month empty for zero.</p>`,
+    init: () => {
+      $('#bep').onchange = fill; $('#bet').onchange = fill;
+      $('#bsp').onclick = () => { const t = Number($('#bt').value) || 0, each = Math.floor(t / 12 * 100) / 100; let left = Math.round(t * 100) / 100; PB_MONTHS.forEach((m, i) => { const v = i === 11 ? Math.round(left * 100) / 100 : each; $('#bm' + i).value = v || ''; left -= v; }); };
+      fill();
+    },
+    onSave: async () => {
+      if (!mval('bep')) throw new Error('Choose a project.');
+      const months = PB_MONTHS.map((m, i) => Number($('#bm' + i).value) || 0);
+      const { error } = await sb.rpc('po_budget_save', { p_project: mval('bep'), p_fy: fy, p_type: mval('bet'), p_months: months }); if (error) throw error;
+      toast('Budget saved');
+    } });
+}

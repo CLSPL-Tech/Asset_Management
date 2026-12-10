@@ -12,7 +12,9 @@ const poMoney0 = n => (n == null || n === '') ? '-' : Number(n).toLocaleString('
 const poShort = v => { v = Number(v) || 0; return v >= 1e7 ? (v / 1e7).toFixed(2) + ' Cr' : v >= 1e5 ? (v / 1e5).toFixed(2) + ' L' : poMoney0(v); };
 const poDate = d => { if (!d) return ''; const x = new Date(String(d).length === 10 ? d + 'T00:00:00' : d); return isNaN(x) ? String(d) : x.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }); };
 const poNum = (v, d = 0) => { const n = Number(String(v ?? '').replace(/[,%\s]/g, '')); return isFinite(n) && String(v ?? '').trim() !== '' ? n : d; };
-const docNo = d => `${d.base_no}-A${d.amend_no}`;
+const docNo = d => d.amend_no > 0 ? `${d.base_no}-A${d.amend_no}` : d.base_no;   // the first issue has no -A0
+const poClean = s => String(s == null ? '' : s).replace(/-A0\b/g, '');
+const poVer = n => n > 0 ? 'A' + n : 'Original';
 
 async function poLoad(force) {
   if (PO.loaded && !force) return;
@@ -21,9 +23,24 @@ async function poLoad(force) {
   PO.companies = co.error ? [] : (co.data || []);
   PO.projects = pr; PO.vendors = ve; PO.items = it; PO.terms = te;
   PO.settings = {}; (se.data || []).forEach(r => { PO.settings[r.key] = r.value; });
+  PO.defProj = null;
+  try { const { data: me } = await sb.from('po_roles').select('default_project_id').eq('user_id', S.profile.id).maybeSingle(); PO.defProj = (me && me.default_project_id) || null; } catch (e) { /* default project is optional */ }
   PO.loaded = true;
 }
 const poProj = id => PO.projects.find(p => p.id === id);
+/* Admin only: correct the project and/or CAPEX/OPEX after it was set. A reason is required and goes to the audit log. */
+function poAdminFix(entity, id, projectId, expense, label, after) {
+  modal({ title: 'Correct project / CAPEX-OPEX' + (label ? ': ' + label : ''), save: 'Save correction', after,
+    body: `<p class="mute" style="margin-top:0">${entity === 'indent' ? 'This also moves the quotations and orders made from this indent.' : entity === 'document' ? 'This changes every version of this document.' : ''} The change is recorded in the audit log with your reason.</p>
+      <label>Project</label><select id="afxp">${PO.projects.filter(p => p.active || p.id === projectId).map(p => `<option value="${p.id}" ${p.id === projectId ? 'selected' : ''}>${esc(p.name)} (${esc(p.code)})</option>`).join('')}</select>
+      <label>CAPEX or OPEX</label><select id="afxe"><option value="">${expense ? 'Keep ' + esc(expense) : 'Not set'}</option>${PD_EXP.map(x => `<option ${x === expense ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <label>Reason (required)</label><textarea id="afxr" rows="2"></textarea>`,
+    onSave: async () => {
+      if (!mval('afxr')) throw new Error('Give the reason for the correction.');
+      const { error } = await sb.rpc('po_admin_fix', { p_entity: entity, p_id: id, p_project: mval('afxp') || null, p_expense: mval('afxe') || null, p_reason: mval('afxr') });
+      if (error) throw error; toast('Corrected');
+    } });
+}
 const poVend = id => PO.vendors.find(v => v.id === id);
 
 /* ---------- GST and totals: the same rules as the database (po_recalc) ---------- */
@@ -143,7 +160,7 @@ async function poPrint(id) {
   view.innerHTML = `<div class="ph noprint"><h2>${esc(d.doc_type)} ${esc(docNo(d))} ${poBadge(d.status)}</h2><div class="pa"><button class="btn sec" id="pback">&larr; Back</button><button class="btn" id="pprint">Print / Save as PDF</button></div></div>
     <p class="mute noprint">In the print window choose <b>Save as PDF</b> as the printer to get a PDF file.</p>${poDocHtml(d, items || [], ctx)}`;
   $('#pback').onclick = () => go('#/po/doc/' + id);
-  $('#pprint').onclick = () => { const t = document.title; document.title = d.base_no + '_A' + d.amend_no; window.onafterprint = () => { document.title = t; window.onafterprint = null; }; window.print(); };
+  $('#pprint').onclick = () => { const t = document.title; document.title = d.base_no + (d.amend_no > 0 ? '_A' + d.amend_no : ''); window.onafterprint = () => { document.title = t; window.onafterprint = null; }; window.print(); };
 }
 
 /* ---------- document list ---------- */
@@ -201,7 +218,7 @@ async function poDocsLoad() {
 function poNewModal() {
   const act = PO.projects.filter(p => p.active);
   modal({ title: 'New PO / WO', body: `<label>Type</label><select id="nt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select>
-    <label>Project</label><select id="np"><option value="">Choose project</option>${act.map(p => `<option value="${p.id}">${esc(p.name)} (${esc(p.code)})</option>`).join('')}</select>
+    <label>Project</label><select id="np"><option value="">Choose project</option>${act.map(p => `<option value="${p.id}" ${p.id === PO.defProj ? 'selected' : ''}>${esc(p.name)} (${esc(p.code)})</option>`).join('')}</select>
     <p class="mute">The number is created automatically from the project code.</p>`, save: 'Create draft',
     onSave: async () => {
       if (!mval('np')) throw new Error('Choose a project.');
@@ -217,7 +234,7 @@ const canEditDoc = d => d.status === 'draft' && (poCan('procurement', 'admin') |
 function pdTotalsHtml() {
   const d = PD.d, p = poProj(d.project_id), v = poVend($('#pdven') ? ($('#pdven').dataset.id || null) : d.vendor_id);
   const c = poCalc(PD.items, p && p.gstin, v && v.gstin);
-  const imp = d.prev_total != null ? `<div class="trow"><span>Previous version (A${d.amend_no - 1})</span><b>${poMoney(d.prev_total)}</b></div><div class="trow"><span>Change</span><b>${poMoney(c.grand - Number(d.prev_total))}</b></div>` : '';
+  const imp = d.prev_total != null ? `<div class="trow"><span>Previous version (${poVer(d.amend_no - 1)})</span><b>${poMoney(d.prev_total)}</b></div><div class="trow"><span>Change</span><b>${poMoney(c.grand - Number(d.prev_total))}</b></div>` : '';
   return `<div class="trow"><span>Sub total</span><b>${poMoney(c.sub)}</b></div>${c.cgst ? `<div class="trow"><span>CGST</span><b>${poMoney(c.cgst)}</b></div>` : ''}${c.sgst ? `<div class="trow"><span>SGST</span><b>${poMoney(c.sgst)}</b></div>` : ''}${c.igst ? `<div class="trow"><span>IGST</span><b>${poMoney(c.igst)}</b></div>` : ''}
     <div class="trow"><span>Round off</span><b>${poMoney(c.roundOff)}</b></div><div class="trow grand"><span>Grand total</span><b>${poMoney(c.grand)}</b></div>
     <p class="mute" style="margin:6px 0 0">${esc(GST_TEXT[c.mode])}. ${esc(poWords(c.grand))}</p>${imp}`;
@@ -238,7 +255,7 @@ function pdRefresh() {
 function pdCollectHead() {
   const g = id => ($('#' + id) ? $('#' + id).value : null);
   const v = $('#pdven') ? ($('#pdven').dataset.id || '') : '';
-  return { vendor_id: v, doc_date: g('pddate'), delivery_place: g('pdplace'), narration: g('pdnar'), expense_type: g('pdexp'), payment_terms: g('pdpay'), lead_time: g('pdlead'), transportation: g('pdtr'), loading: g('pdload'), unloading: g('pdunl'), matadi: g('pdmat'), additional_terms: g('pdadd'), warranty: g('pdwar'), retention: g('pdret'), sanctioned_by: g('pdsan'), authorised_by: g('pdaut') };
+  return { vendor_id: v, doc_date: g('pddate'), delivery_place: g('pdplace'), narration: g('pdnar'), expense_type: $('#pdexp') ? g('pdexp') : (PD.d ? PD.d.expense_type : null), payment_terms: g('pdpay'), lead_time: g('pdlead'), transportation: g('pdtr'), loading: g('pdload'), unloading: g('pdunl'), matadi: g('pdmat'), additional_terms: g('pdadd'), warranty: g('pdwar'), retention: g('pdret'), sanctioned_by: g('pdsan'), authorised_by: g('pdaut') };
 }
 async function pdSave(quiet) {
   const items = PD.items.map(i => ({ item_code: i.item_code || '', item_name: i.item_name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: Number(i.qty) || 0, rate: Number(i.rate) || 0, gst: Number(i.gst) || 0 }));
@@ -269,9 +286,10 @@ async function poDoc(id) {
   if (d.status === 'approved' && poCan('procurement', 'admin')) acts.push('<button class="btn sec" id="pdback">Send back</button><button class="btn" id="pdissue">Issue</button>');
   const latest = (vs.data || []).every(v => v.amend_no <= d.amend_no);
   if (d.status === 'issued' && poCan('procurement', 'admin')) { if (latest) acts.push('<button class="btn sec" id="pdamend">Create amendment</button>'); acts.push('<button class="btn sec" id="pdadv">Advance certificate</button>'); }
-  if (d.status !== 'void' && poCan('admin')) acts.push('<button class="btn red" id="pdvoid">Void</button>');
+  if (d.status !== 'void' && poCan('admin')) acts.push('<button class="btn sec" id="pdfix">Correct project / CAPEX-OPEX</button><button class="btn red" id="pdvoid">Void</button>');
   const opt = (arr, cur) => arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const expList = [...new Set([...PD_EXP, ...PO.projects.map(p => p.expense_type).filter(Boolean), d.expense_type].filter(Boolean))];
+  const expLocked = !!(String(d.expense_type || '').trim() && (d.indent_id || d.rfq_id));   // came from an indent: CAPEX/OPEX is fixed there
   const f = (id, label, val, extra) => `<div><label>${label}</label>${edit ? `<input id="${id}" value="${esc(val)}" ${extra || ''}>` : `<div class="ro">${esc(val) || '-'}</div>`}</div>`;
   const ta = (id, label, val, rows) => `<div class="wide2"><label>${label}</label>${edit ? `<textarea id="${id}" rows="${rows || 2}">${esc(val)}</textarea>` : `<div class="ro">${esc(val) || '-'}</div>`}</div>`;
   view.innerHTML = `<p class="crumbs"><a id="pcr">Documents</a> / ${esc(docNo(d))}</p>
@@ -284,7 +302,7 @@ async function poDoc(id) {
           ? `<input id="pdven" list="pdvl" value="${esc(vn && vn.name)}" data-id="${esc(d.vendor_id || '')}" placeholder="Type to search the vendor master" autocomplete="off"><datalist id="pdvl">${PO.vendors.filter(v => v.active).map(v => `<option value="${esc(v.name)}"></option>`).join('')}</datalist>`
           : `<div class="ro">${esc(vn && vn.name)}</div>`}<small class="mute" id="pdveninfo"></small></div>
         ${ta('pdplace', (d.doc_type === 'PO' ? 'Delivery' : 'Work') + ' place', d.delivery_place, 2)}
-        <div><label>Expense type</label>${edit ? `<select id="pdexp"><option value=""></option>${opt(expList, d.expense_type)}</select>` : `<div class="ro">${esc(d.expense_type) || '-'}</div>`}</div>
+        <div><label>Expense type</label>${edit && !expLocked ? `<select id="pdexp"><option value=""></option>${opt(expList, d.expense_type)}</select>` : `<div class="ro">${esc(d.expense_type) || '-'}</div>${expLocked ? '<small class="mute">Fixed from the indent</small>' : ''}`}</div>
         ${ta('pdnar', 'Narration (required)', d.narration, 2)}</div></div>
       <div class="card"><div class="ph"><h3 style="margin:0">Items</h3>${edit ? '<div class="pa"><button class="btn sec sm" id="pdpick">+ From item master</button><button class="btn sec sm" id="pdfree">+ Free line</button></div>' : ''}</div>
         <div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>HSN</th><th>Unit</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">GST %</th><th class="num">Amount</th><th></th></tr></thead><tbody id="pdit">${pdRows(edit)}</tbody></table></div></div>
@@ -295,7 +313,7 @@ async function poDoc(id) {
         <p class="mute">The standard clauses come from Masters &gt; Terms. They are added on the printed document.</p></div>
     </div><div>
       <div class="card sticky"><h3 style="margin-top:0">Totals</h3><div id="pdtot"></div></div>
-      <div class="card"><h3 style="margin-top:0">Versions</h3>${(vs.data || []).map(v => `<div class="trow vrow ${v.id === d.id ? 'cur' : ''}" data-id="${v.id}"><span>A${v.amend_no} ${poBadge(v.status)}</span><b>${poMoney0(v.grand_total)}</b></div>`).join('')}</div>
+      <div class="card"><h3 style="margin-top:0">Versions</h3>${(vs.data || []).map(v => `<div class="trow vrow ${v.id === d.id ? 'cur' : ''}" data-id="${v.id}"><span>${poVer(v.amend_no)} ${poBadge(v.status)}</span><b>${poMoney0(v.grand_total)}</b></div>`).join('')}</div>
       ${(ce.data || []).length ? `<div class="card"><h3 style="margin-top:0">Advance certificates</h3>${ce.data.map(c => `<div class="trow vrow" data-cert="${c.id}"><span>${esc(poDate(c.created_at))} ${esc(c.invoice_no || '')}</span><b>${poMoney0(c.result.advance_total)}</b></div>`).join('')}</div>` : ''}
       <div id="flowbox"></div><div id="filesbox"></div>
       <div class="card"><h3 style="margin-top:0">History</h3>${(lg.data || []).map(l => `<div class="hist"><b>${esc(l.action)}</b> ${esc(l.detail || '')}<br><small class="mute">${esc(l.user_name)} - ${esc(new Date(l.at || l.logged_at).toLocaleString('en-GB'))}</small></div>`).join('') || '<p class="mute">Nothing yet.</p>'}</div>
@@ -323,11 +341,18 @@ async function poDoc(id) {
   } else pdRefresh();
   on('pdsubmit', async () => {
     if (edit || canEditDoc(d)) await pdSave(true);
+    const bc = await rpc('po_budget_check', { p_doc: d.id });
+    if (bc && bc.has_budget && Number(bc.over_by) > 0) {
+      const msg = 'This ' + d.doc_type + ' is Rs. ' + poMoney0(bc.over_by) + ' over the ' + bc.type + ' budget for ' + bc.project + ' (FY ' + bc.fy_label + '). Budget Rs. ' + poMoney0(bc.budget_year) + ', already committed Rs. ' + poMoney0(bc.committed_other) + '.';
+      if (bc.mode === 'block') return fail(new Error(msg + ' Submitting is blocked. Ask Procurement to change the budget.'));
+      if (bc.mode === 'warn' && !(await confirmBox(msg + ' Submit anyway?', 'Submit anyway', false))) return;
+    }
     if (!(await confirmBox('Submit this ' + d.doc_type + ' for approval? It cannot be edited while it waits.', 'Submit', false))) return;
     const r = await rpc('po_submit', { p_id: d.id }); toast(r === 'auto' ? 'Approved (no approver is set for this step)' : 'Sent for approval'); await poDoc(d.id);
   });
   flowRender('po', d.id, () => poDoc(d.id).catch(fail)).catch(() => { });
   if (d.status === 'issued') poFilesBox('document', d.id, true);
+  on('pdfix', () => poAdminFix('document', d.id, d.project_id, d.expense_type, d.base_no, () => poDoc(d.id)));
   on('pdback', async () => {
     modal({ title: 'Send back to draft', body: '<label>Reason</label><textarea id="rsn" rows="2"></textarea>', save: 'Send back', onSave: async () => { const { error: e } = await sb.rpc('po_reject', { p_id: d.id, p_reason: mval('rsn') }); if (e) throw e; }, after: () => poDoc(d.id) });
   });

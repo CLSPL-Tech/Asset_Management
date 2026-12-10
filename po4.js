@@ -21,7 +21,7 @@ async function poReceipt(id) {
     <div class="pdgrid"><div>
       <div class="card"><div class="kv2"><div><label>Against order</label><div class="ro"><a href="#/po/docs">${esc(d.base_no)}</a></div></div>
         <div><label>Received on</label>${edit ? `<input id="rdate" type="date" value="${esc(d.received_date)}">` : `<div class="ro">${esc(poDate(d.received_date))}</div>`}</div>
-        <div><label>Add to stock at property (optional)</label>${edit ? `<select id="rprop"><option value="">Do not add to stock</option>${(S.props || []).map(p => `<option value="${p.id}" ${p.id === d.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${d.property_id ? esc(propName(d.property_id)) : '-'}</div>`}</div>
+        <div><label>Add to stock at project (optional)</label>${edit ? `<select id="rprop"><option value="">Do not add to stock</option>${(S.props || []).map(p => `<option value="${p.id}" ${p.id === d.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${d.property_id ? esc(propName(d.property_id)) : '-'}</div>`}</div>
         <div class="wide2"><label>Note</label>${edit ? `<textarea id="rnote" rows="2">${esc(d.note)}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
       <div class="card"><h3 style="margin-top:0">Items</h3><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">Ordered</th><th class="num">Received</th><th class="num">Accepted</th><th>Note</th></tr></thead><tbody id="rlines">
         ${RC.lines.map((l, i) => edit ? `<tr data-i="${i}"><td><b>${esc(l.item_name)}</b></td><td>${esc(l.unit)}</td><td class="num">${esc(numv(l.qty_ordered))}</td><td><input data-f="qty_received" type="number" min="0" step="any" value="${esc(l.qty_received)}" style="width:90px"></td><td><input data-f="qty_accepted" type="number" min="0" step="any" value="${esc(l.qty_accepted)}" style="width:90px"></td><td><input data-f="note" value="${esc(l.note)}"></td></tr>`
@@ -105,7 +105,7 @@ const IS = { d: null, lines: [] };
 async function poInstalls() {
   return wfList({ key: 'install', title: '6. Install (received items become assets)', hint: 'Approved receipts can be installed into a room or the store. On approval the assets are created with tags, ready for QR labels.', table: 'po_installs',
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/install/', newBtn: poCan('procurement', 'admin') ? '+ New install' : '', empty: 'No installs yet.',
-    cols: [['Number', r => `<b>${esc(r.install_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Property', r => propName(r.property_id)], ['Where', r => r.to_store ? 'Store' : (S.allRooms.find(x => x.id === r.room_id) || {}).name || '-'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
+    cols: [['Number', r => `<b>${esc(r.install_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Project', r => propName(r.property_id)], ['Where', r => r.to_store ? 'Store' : (S.allRooms.find(x => x.id === r.room_id) || {}).name || '-'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Install items from which order?', async id => { go('#/po/install/' + await rpc('install_create', { p_doc: id })); }) });
 }
 async function poInstall(id) {
@@ -120,7 +120,7 @@ async function poInstall(id) {
     ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Installed']], d.status)}
     <div class="pdgrid"><div>
       <div class="card"><div class="kv2"><div><label>Order</label><div class="ro">${esc(d.base_no)}</div></div>
-        <div><label>Property</label>${edit ? `<select id="sprop"><option value="">Choose property</option>${S.props.map(p => `<option value="${p.id}" ${p.id === d.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.property_id))}</div>`}</div>
+        <div><label>Project</label>${edit ? `<select id="sprop"><option value="">Choose project</option>${S.props.map(p => `<option value="${p.id}" ${p.id === d.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.property_id))}</div>`}</div>
         <div><label>Room</label>${edit ? '<select id="sroom"></select>' : `<div class="ro">${d.to_store ? 'Store' : esc((S.allRooms.find(x => x.id === d.room_id) || {}).name || '-')}</div>`}</div>
         ${edit ? '<div><label class="chk"><input type="checkbox" id="sstore"> Put in the store (no room yet)</label></div>' : ''}
         <div class="wide2"><label>Note</label>${edit ? `<textarea id="snote" rows="2">${esc(d.note)}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
@@ -146,7 +146,7 @@ const DIS_METHOD = { scrap: 'Scrap', sold: 'Sold', donated: 'Donated', lost: 'Lo
 async function poDiscards() {
   return wfList({ key: 'discard', title: '8. Discard (write-off)', hint: 'Take an asset out of service with a reason and approval. The asset is deactivated with its full history kept, never deleted.', table: 'po_discards', select: '*, assets(tag_no,item_type,property_id)',
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/discard/', newBtn: '+ New discard', empty: 'No discards yet.',
-    cols: [['Number', r => `<b>${esc(r.discard_no)}</b>`, 'nw', 1], ['Asset', r => r.assets ? `${tagOf(r.assets)} ${r.assets.item_type}` : '-'], ['Property', r => r.assets ? propName(r.assets.property_id) : ''], ['Method', r => DIS_METHOD[r.method] || r.method], ['Recovery', r => poMoney0(r.recovery_value), 'num'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
+    cols: [['Number', r => `<b>${esc(r.discard_no)}</b>`, 'nw', 1], ['Asset', r => r.assets ? `${tagOf(r.assets)} ${r.assets.item_type}` : '-'], ['Project', r => r.assets ? propName(r.assets.property_id) : ''], ['Method', r => DIS_METHOD[r.method] || r.method], ['Recovery', r => poMoney0(r.recovery_value), 'num'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => modal({ title: 'New discard', body: `<label>Asset tag number</label><input id="dtag" inputmode="numeric" placeholder="e.g. 1234 or AST-01234"><label>Method</label><select id="dmeth">${Object.entries(DIS_METHOD).map(e => `<option value="${e[0]}">${e[1]}</option>`).join('')}</select>
       <label>Reason (required)</label><textarea id="drsn" rows="2"></textarea><label>Recovery value (sale or scrap proceeds)</label><input id="drec" type="number" min="0" step="any" value="0"><label>Note</label><input id="dnote">`, save: 'Create draft',
       onSave: async () => {
@@ -162,7 +162,7 @@ async function poDiscard(id) {
   const edit = d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId), reload = () => poDiscard(id).catch(fail), a = d.assets || {};
   view.innerHTML = `<p class="crumbs"><a id="dcr">Discards</a> / ${esc(d.discard_no)}</p>${pageHead(`${esc(d.discard_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="dsave">Save</button><button class="btn" id="dsub">Submit for approval</button>' : '')}
     ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Discarded']], d.status)}
-    <div class="pdgrid"><div><div class="card"><div class="kv2"><div><label>Asset</label><div class="ro"><b>${a.tag_no ? tagOf(a) : ''}</b> ${esc(a.item_type)}</div></div><div><label>Property</label><div class="ro">${esc(propName(a.property_id))}</div></div>
+    <div class="pdgrid"><div><div class="card"><div class="kv2"><div><label>Asset</label><div class="ro"><b>${a.tag_no ? tagOf(a) : ''}</b> ${esc(a.item_type)}</div></div><div><label>Project</label><div class="ro">${esc(propName(a.property_id))}</div></div>
       <div><label>Purchase cost</label><div class="ro">${poMoney(a.purchase_cost)}</div></div>
       <div><label>Method</label>${edit ? `<select id="dmeth">${Object.entries(DIS_METHOD).map(e => `<option value="${e[0]}" ${e[0] === d.method ? 'selected' : ''}>${e[1]}</option>`).join('')}</select>` : `<div class="ro">${esc(DIS_METHOD[d.method] || d.method)}</div>`}</div>
       <div><label>Recovery value</label>${edit ? `<input id="drec" type="number" min="0" step="any" value="${esc(d.recovery_value)}">` : `<div class="ro">${poMoney(d.recovery_value)}</div>`}</div>
@@ -186,21 +186,21 @@ async function poFlowSettings() {
   const load = () => { AF.rules = rules.filter(r => r.step === AF.step && (r.project_id || '') === AF.proj).map(r => ({ level: r.level, user_id: r.user_id, min_amount: numv(r.min_amount), mode: r.mode })); };
   load();
   const summary = s => { const all = rules.filter(r => r.step === s && !r.project_id), ov = new Set(rules.filter(r => r.step === s && r.project_id).map(r => r.project_id));
-    const lv = [...new Set(all.map(r => r.level))].sort(); return `${lv.length ? lv.map(l => 'L' + l + ': ' + all.filter(r => r.level === l).map(r => pname(r.user_id)).join(' / ')).join('  >  ') : '<span class="mute">nobody set</span>'}${ov.size ? ` <small class="mute">+ ${ov.size} property override${ov.size > 1 ? 's' : ''}</small>` : ''}`; };
+    const lv = [...new Set(all.map(r => r.level))].sort(); return `${lv.length ? lv.map(l => 'L' + l + ': ' + all.filter(r => r.level === l).map(r => pname(r.user_id)).join(' / ')).join('  >  ') : '<span class="mute">nobody set</span>'}${ov.size ? ` <small class="mute">+ ${ov.size} project override${ov.size > 1 ? 's' : ''}</small>` : ''}`; };
   const edRows = () => AF.rules.map((r, i) => `<tr data-i="${i}"><td><select data-f="level">${[1, 2, 3, 4, 5].map(n => `<option value="${n}" ${n === r.level ? 'selected' : ''}>Level ${n}</option>`).join('')}</select></td>
     <td><select data-f="user_id">${people.map(p => `<option value="${p.id}" ${p.id === r.user_id ? 'selected' : ''}>${esc(p.name)} (${esc(p.po_role)})</option>`).join('')}</select></td>
     <td><input data-f="min_amount" type="number" min="0" step="any" value="${esc(r.min_amount)}" style="width:120px"></td>
     <td><select data-f="mode"><option value="any" ${r.mode === 'any' ? 'selected' : ''}>Any one</option><option value="all" ${r.mode === 'all' ? 'selected' : ''}>Everyone at this level</option></select></td><td><button class="btn sec sm" data-del="${i}">&times;</button></td></tr>`).join('') || '<tr><td colspan="5" class="mute">No approver set here.</td></tr>';
   view.innerHTML = `${pageHead('Approval settings')}
-    <p class="mute">After each step an approval can be required. Levels go in order (Level 1, then 2, and so on). A level applies only when the amount reaches its minimum. A property can have its own approvers; if it has none, the "All properties" set is used. The person who submits is never their own approver. An ultimate approver can approve anything in one go.</p>
-    <div class="card"><h3 style="margin-top:0">Steps</h3><div class="tw"><table><thead><tr><th>Step</th><th>Approval required</th><th>Default approvers (all properties)</th></tr></thead><tbody>
+    <p class="mute">After each step an approval can be required. Levels go in order (Level 1, then 2, and so on). A level applies only when the amount reaches its minimum. A project can have its own approvers; if it has none, the "All properties" set is used. The person who submits is never their own approver. An ultimate approver can approve anything in one go.</p>
+    <div class="card"><h3 style="margin-top:0">Steps</h3><div class="tw"><table><thead><tr><th>Step</th><th>Approval required</th><th>Default approvers (all projects)</th></tr></thead><tbody>
       ${steps.map(s => `<tr><td><b>${esc(s.label)}</b></td><td><label class="chk"><input type="checkbox" data-en="${s.step}" ${s.enabled ? 'checked' : ''}> ${s.enabled ? 'On' : 'Off (auto-approved)'}</label></td><td>${summary(s.step)}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="card"><h3 style="margin-top:0">Approvers for a step</h3><div class="filters"><select id="afs">${steps.map(s => `<option value="${s.step}" ${s.step === AF.step ? 'selected' : ''}>${esc(s.label)}</option>`).join('')}</select>
-      <select id="afp"><option value="">All properties (default)</option>${PO.projects.filter(p => p.active).map(p => `<option value="${p.id}" ${p.id === AF.proj ? 'selected' : ''}>${esc(p.name)} only</option>`).join('')}</select></div>
+      <select id="afp"><option value="">All projects (default)</option>${PO.projects.filter(p => p.active).map(p => `<option value="${p.id}" ${p.id === AF.proj ? 'selected' : ''}>${esc(p.name)} only</option>`).join('')}</select></div>
       <div class="tw"><table><thead><tr><th>Level</th><th>Approver</th><th>From amount (Rs)</th><th>Rule</th><th></th></tr></thead><tbody id="afr">${edRows()}</tbody></table></div>
       <div class="pa" style="margin-top:8px"><button class="btn sec sm" id="afadd">+ Add approver</button><button class="btn" id="afsave">Save these approvers</button></div>
-      <p class="mute">Saving with no rows clears this set (for a property, it goes back to using the default).</p></div>
-    <div class="card"><h3 style="margin-top:0">Ultimate approvers</h3><p class="mute">These people can approve any request, in any property and at any step.</p>
+      <p class="mute">Saving with no rows clears this set (for a project, it goes back to using the default).</p></div>
+    <div class="card"><h3 style="margin-top:0">Ultimate approvers</h3><p class="mute">These people can approve any request, in any project and at any step.</p>
       ${people.map(p => `<label class="chk" style="display:block;margin:4px 0"><input type="checkbox" data-ul="${p.id}" ${p.ultimate ? 'checked' : ''}> ${esc(p.name)} <small class="mute">${esc(p.email)} - ${esc(p.po_role)}</small></label>`).join('')}</div>`;
   view.onchange = async e => {
     try {

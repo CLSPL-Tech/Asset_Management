@@ -187,7 +187,7 @@ async function poHandover() {
   });
 }
 
-/* ---------- Inventory by property ---------- */
+/* ---------- Inventory by project ---------- */
 const INV = { prop: '' };
 async function poStock() {
   await poLoad();
@@ -202,10 +202,10 @@ async function poStock() {
   const rows = st.map(s => ({ ...s, it: byId[s.item_id] || {} })).sort((x, y) => String(x.it.name).localeCompare(String(y.it.name)));
   const low = rows.filter(r => numv(r.min_qty) > 0 && numv(r.qty) <= numv(r.min_qty)).length;
   view.innerHTML = `${pageHead('Inventory', proc ? '<button class="btn" id="sadd">+ Set stock</button><button class="btn sec" id="smto">Material transfer</button>' : '<button class="btn sec" id="smto">Material transfer</button>')}
-    <p class="mute">Stock of items that are not tracked as assets, by property. It goes up when an approved receipt names the property, and moves between properties through a material transfer (MTO). Items tracked as assets are in the Asset Manager.</p>
+    <p class="mute">Stock of items that are not tracked as assets, by project. It goes up when an approved receipt names the project, and moves between projects through a material transfer (MTO). Items tracked as assets are in the Asset Manager.</p>
     <div class="filters"><select id="sprop">${props.map(p => `<option value="${p.id}" ${p.id === INV.prop ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${low ? `<span class="badge po-void">${low} at or below minimum</span>` : ''}</div>
     ${rows.length ? `<div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">In stock</th><th class="num">Minimum</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.it.name)}</b> <small class="mute">${esc(r.it.code || '')}</small></td><td>${esc(r.it.unit || '')}</td><td class="num" style="${numv(r.min_qty) > 0 && numv(r.qty) <= numv(r.min_qty) ? 'color:#b3261e;font-weight:600' : ''}">${poMoney0(r.qty)}</td><td class="num">${poMoney0(r.min_qty)}</td>
-      <td class="nw"><button class="btn sec sm" data-iss="${r.item_id}">Issue</button>${proc ? ` <button class="btn sec sm" data-adj="${r.item_id}">Adjust</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No stock recorded for this property yet.</p>'}
+      <td class="nw"><button class="btn sec sm" data-iss="${r.item_id}">Issue</button>${proc ? ` <button class="btn sec sm" data-adj="${r.item_id}">Adjust</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No stock recorded for this project yet.</p>'}
     <h3>Recent movements</h3>${(b.data || []).filter(x => x.property_id === INV.prop).length ? `<div class="tw"><table><thead><tr><th>When</th><th>Item</th><th>Type</th><th class="num">Qty</th><th>Reference</th><th>By</th></tr></thead><tbody>${(b.data || []).filter(x => x.property_id === INV.prop).map(x => `<tr><td class="nw">${esc(fmtWhen(x.at))}</td><td>${esc((byId[x.item_id] || {}).name)}</td><td>${esc(({ opening: 'Opening', adjust: 'Adjust', receipt: 'Receipt', mto_out: 'Transfer out', mto_in: 'Transfer in', issue: 'Issued' })[x.kind] || x.kind)}</td><td class="num">${poMoney0(x.qty)}</td><td>${esc(x.ref || x.note || '')}</td><td>${esc(x.by_name)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">None yet.</p>'}`;
   $('#sprop').onchange = e => { INV.prop = e.target.value; poStock().catch(fail); };
   on3('smto', async () => go('#/po/mtos'));
@@ -225,7 +225,7 @@ async function poStock() {
 
 /* ---------- Material transfer (MTO) ---------- */
 async function poMtos() {
-  return wfList({ key: 'mto', title: 'Material transfer (MTO)', hint: 'Move stock from one property to another. Stock leaves and arrives when the transfer is approved.', table: 'po_mtos',
+  return wfList({ key: 'mto', title: 'Material transfer (MTO)', hint: 'Move stock from one project to another. Stock leaves and arrives when the transfer is approved.', table: 'po_mtos',
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/mto/', newBtn: '+ New transfer', empty: 'No transfers yet.',
     cols: [['Number', r => `<b>${esc(r.mto_no)}</b>`, 'nw', 1], ['From', r => propName(r.from_property)], ['To', r => propName(r.to_property)], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: async () => { go('#/po/mto/' + await rpc('mto_save', { p_id: null, p_head: {}, p_lines: [] })); } });
@@ -248,8 +248,8 @@ async function poMto(id) {
   };
   view.innerHTML = `<p class="crumbs"><a id="mcr">Material transfers</a> / ${esc(d.mto_no)}</p>${pageHead(`${esc(d.mto_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="msave">Save</button><button class="btn" id="msub">Submit for approval</button>' : '')}
     ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Transferred']], d.status)}
-    <div class="pdgrid"><div><div class="card"><div class="kv2"><div><label>From property</label>${edit ? `<select id="mfrom"><option value="">Choose</option>${props.map(p => `<option value="${p.id}" ${p.id === d.from_property ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.from_property))}</div>`}</div>
-      <div><label>To property</label>${edit ? `<select id="mto"><option value="">Choose</option>${props.map(p => `<option value="${p.id}" ${p.id === d.to_property ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.to_property))}</div>`}</div>
+    <div class="pdgrid"><div><div class="card"><div class="kv2"><div><label>From project</label>${edit ? `<select id="mfrom"><option value="">Choose</option>${props.map(p => `<option value="${p.id}" ${p.id === d.from_property ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.from_property))}</div>`}</div>
+      <div><label>To project</label>${edit ? `<select id="mto"><option value="">Choose</option>${props.map(p => `<option value="${p.id}" ${p.id === d.to_property ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.to_property))}</div>`}</div>
       <div class="wide2"><label>Note</label>${edit ? `<textarea id="mnote" rows="2">${esc(d.note || '')}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
       <div class="card"><h3 style="margin-top:0">Items</h3><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">In stock at sender</th><th class="num">Move qty</th>${edit ? '<th></th>' : ''}</tr></thead><tbody id="mlines"></tbody></table></div>${edit ? '<button class="btn sec" id="madd" style="margin-top:6px">+ Add item</button>' : ''}</div>
     </div><div>${sideBoxes}</div></div>`;

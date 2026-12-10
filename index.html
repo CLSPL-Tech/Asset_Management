@@ -162,6 +162,8 @@
   .card.flow.pending { border-left:4px solid #1f4a8a; } .card.flow.approved { border-left:4px solid #2a5d22; } .card.flow.rejected { border-left:4px solid #8a1f1f; }
   @media print { #side { display:none !important; } body.hasside main { margin-left:0; } }
   @media print { .podoc { border:0; padding:0; max-width:none; } .mtiles { display:none; } }
+  .podoc td,.podoc th { overflow-wrap:anywhere; } .podoc table.cmp td.r,.podoc table.cmp th.r { min-width:70px; } .podoc.cert table.ctab { table-layout:fixed; } .podoc.cert .dots { width:14%; white-space:nowrap; } .podoc.cert td:nth-child(3) { width:34px; } .podoc.cert .val { width:22%; white-space:nowrap; }
+  @media print { @page { margin:12mm; } .podoc thead { display:table-header-group; } .podoc tr, .podoc .sig, .podoc .cbox, .podoc .amount { page-break-inside:avoid; } .podoc table.cmp { font-size:11px; } .podoc .sig td { height:70px; } }
 </style>
 </head>
 <body>

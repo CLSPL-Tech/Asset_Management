@@ -78,10 +78,10 @@ async function viewAssetReports(arg) {
   const props = S.props || [];
   view.innerHTML = `<div class="card"><h2>Asset reports</h2>
     <div class="chips" id="arkinds">${AR_KINDS.map(k => `<button class="chip ${k[0] === AR.kind ? 'on' : ''}" data-k="${k[0]}">${k[1]}</button>`).join('')}</div>
-    <div class="row"><div><label>Property</label><select id="arprop"><option value="">All properties</option>${props.map(p => `<option value="${p.id}" ${p.id === AR.prop ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+    <div class="row"><div><label>Project</label><select id="arprop"><option value="">All projects</option>${props.map(p => `<option value="${p.id}" ${p.id === AR.prop ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
       ${AR.kind === 'warranty' ? `<div><label>Warranty ends</label><select id="ardays"><option value="expired" ${AR.days === 'expired' ? 'selected' : ''}>already expired</option>${[30, 60, 90, 180, 365].map(d => `<option value="${d}" ${String(d) === AR.days ? 'selected' : ''}>within ${d} days</option>`).join('')}</select></div>` : ''}
       ${AR.kind === 'service' ? `<div><label>Due</label><select id="ardays"><option value="overdue" ${AR.days === 'overdue' ? 'selected' : ''}>overdue</option>${[7, 30, 90].map(d => `<option value="${d}" ${String(d) === AR.days ? 'selected' : ''}>within ${d} days</option>`).join('')}</select></div>` : ''}
-      ${AR.kind !== 'feed' ? `<div><label>Group by</label><select id="argrp"><option value="">No grouping</option><option value="property" ${AR.group === 'property' ? 'selected' : ''}>Property</option><option value="item_type" ${AR.group === 'item_type' ? 'selected' : ''}>Item type</option></select></div>` : ''}
+      ${AR.kind !== 'feed' ? `<div><label>Group by</label><select id="argrp"><option value="">No grouping</option><option value="property" ${AR.group === 'property' ? 'selected' : ''}>Project</option><option value="item_type" ${AR.group === 'item_type' ? 'selected' : ''}>Item type</option></select></div>` : ''}
       <div><label>Search</label><input id="arq" value="${esc(AR.q)}" placeholder="Item, tag, name"></div></div>
     <button class="btn" id="arxl">Download Excel</button>
     <div id="arbody"><p class="mute">Loading...</p></div></div>`;
@@ -127,7 +127,7 @@ async function loadAssetReport() {
     if (AR.prop) q = q.eq('property_id', AR.prop);
     const { data, error } = await q; if (error) throw error;
     const d = (data || []).slice(0, lim).map(r => ({ id: r.id, tag: tag(r.tag_no), item_type: r.item_type, name: r.name || '', property: pn(r.property_id), place: place(r), warranty: dShort(r.warranty_until), days: Math.round((new Date(r.warranty_until + 'T00:00:00') - new Date(t + 'T00:00:00')) / 864e5), vendor: r.vendor || '' }));
-    return { data: d, capped: (data || []).length > lim, cols: [['tag', 'Tag'], ['item_type', 'Item'], ['name', 'Name'], ['property', 'Property'], ['place', 'Room'], ['warranty', 'Warranty ends'], ['days', 'Days left'], ['vendor', 'Vendor']] };
+    return { data: d, capped: (data || []).length > lim, cols: [['tag', 'Tag'], ['item_type', 'Item'], ['name', 'Name'], ['property', 'Project'], ['place', 'Room'], ['warranty', 'Warranty ends'], ['days', 'Days left'], ['vendor', 'Vendor']] };
   }
   if (AR.kind === 'service') {
     let q = sb.from('asset_service_due').select('*').order('next_due').limit(lim + 1);
@@ -136,14 +136,14 @@ async function loadAssetReport() {
     if (AR.prop) q = q.eq('property_id', AR.prop);
     const { data, error } = await q; if (error) throw error;
     const d = (data || []).slice(0, lim).map(r => ({ id: r.asset_id, tag: tag(r.tag_no), item_type: r.item_type, name: r.name || '', property: pn(r.property_id), place: place(r), service: r.title, every: r.every_days + ' days', due: dShort(r.next_due), overdue: r.days_overdue > 0 ? r.days_overdue : 0, last: dShort(r.last_done) }));
-    return { data: d, capped: (data || []).length > lim, cols: [['tag', 'Tag'], ['item_type', 'Item'], ['property', 'Property'], ['place', 'Room'], ['service', 'Service'], ['every', 'Every'], ['due', 'Next due'], ['overdue', 'Days overdue'], ['last', 'Last done']] };
+    return { data: d, capped: (data || []).length > lim, cols: [['tag', 'Tag'], ['item_type', 'Item'], ['property', 'Project'], ['place', 'Room'], ['service', 'Service'], ['every', 'Every'], ['due', 'Next due'], ['overdue', 'Days overdue'], ['last', 'Last done']] };
   }
   if (AR.kind === 'out') {
     let q = sb.from('asset_checked_out').select('*').order('out_at', { ascending: false }).limit(lim + 1);
     if (AR.prop) q = q.eq('property_id', AR.prop);
     const { data, error } = await q; if (error) throw error;
     const d = (data || []).slice(0, lim).map(r => ({ id: r.asset_id, tag: tag(r.tag_no), item_type: r.item_type, name: r.name || '', property: pn(r.property_id), custodian: r.custodian, out: dTime(r.out_at), due: dShort(r.due_on), overdue: r.days_overdue, by: r.out_by_name }));
-    return { data: d, capped: (data || []).length > lim, cols: [['tag', 'Tag'], ['item_type', 'Item'], ['property', 'Property'], ['custodian', 'Custodian'], ['out', 'Out since'], ['due', 'Due back'], ['overdue', 'Days overdue'], ['by', 'Checked out by']] };
+    return { data: d, capped: (data || []).length > lim, cols: [['tag', 'Tag'], ['item_type', 'Item'], ['property', 'Project'], ['custodian', 'Custodian'], ['out', 'Out since'], ['due', 'Due back'], ['overdue', 'Days overdue'], ['by', 'Checked out by']] };
   }
   const { data, error } = await sb.rpc('asset_feed', { p_asset: null, p_limit: 300 }); if (error) throw error;
   const d = (data || []).map(r => ({ id: r.asset_id, when: dTime(r.at), kind: r.kind, tag: tag(r.tag_no), item_type: r.item_type, who: r.who, text: r.text }));
