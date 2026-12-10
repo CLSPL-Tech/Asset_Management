@@ -3,8 +3,8 @@
 const PO_SIDE = r => {
   const g = [
     ['Overview', [['po/dash', 'Dashboard'], ['po/budget', 'Budget'], ['po/inbox', 'My approvals']]],
-    ['Workflow', [['po/indents', '1. Indent'], ['po/rfqs', '2. Source'], ['po/docs', '3. Procure (PO / WO)'], ['po/receipts', '4. Receive'], ['po/invoices', '5. Pay'], ['po/installs', '6. Install'],
-      ['po/discards', '7. Discard']]],
+    ['Workflow', [['po/indents', 'Indent'], ['po/rfqs', 'RFQ2'], ['po/docs', 'Procure (PO / WO)'], ['po/receipts', 'Receive'], ['po/invoices', 'Pay'], ['po/installs', 'Install'],
+      ['po/discards', 'Discard']]],
     ['Accounts and stores', [['po/handover', 'Accounts handover'], ['po/stock', 'Inventory'], ['po/mtos', 'Material transfer']]],
   ];
   return g;

@@ -66,7 +66,7 @@ async function wfList(o) {
     $('#wlb').innerHTML = (o.stats ? o.stats(list) : '') + (list.length ? `<div class="tw"><table><thead><tr>${o.cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="clk" data-id="${r.id}">${o.cols.map(c => `<td class="${c[2] || ''}">${c[3] ? c[1](r) : esc(c[1](r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${esc(o.empty || 'Nothing here.')}</p>`);
     document.querySelectorAll('#wlc .chip').forEach(c => c.classList.toggle('on', c.dataset.s === st.s));
   };
-  const chips = [['open', 'Open'], ...o.statuses.map(s => [s, WFSTAT[s] || s]), ['all', 'All']];
+  const chips = [['all', 'All'], ['open', 'Open'], ...o.statuses.filter(s => s !== 'open' && s !== 'all').map(s => [s, WFSTAT[s] || s])];
   view.innerHTML = `${pageHead(o.title, o.newBtn ? `<button class="btn" id="wlnew">${esc(o.newBtn)}</button>` : '')}${o.hint ? `<p class="mute">${esc(o.hint)}</p>` : ''}
     <div class="filters"><input id="wlq" placeholder="Search" value="${esc(st.q)}">${o.bar ? o.bar(st, rows) : ''}</div>
     <div class="chips" id="wlc">${chips.map(c => `<button class="chip" data-s="${c[0]}">${esc(c[1])} <small>${cnt(c[0])}</small></button>`).join('')}</div><div id="wlb"></div>`;
@@ -132,7 +132,7 @@ const IN = { d: null, items: [] };
 const indEdit = d => d.status === 'draft' && (poCan('procurement', 'admin') || d.requested_by === S.userId);
 const indOpts = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(v => `<option value="${esc(v[0])}" ${cur === v[0] ? 'selected' : ''}>${esc(v[1])}</option>`).join('');
 async function poIndents() {
-  return wfList({ key: 'indent', title: '1. Indent', hint: 'A request for something to be bought or done: WRF (work at site) or MIS (finished goods). It is approved first, then sourced (quotes) or ordered directly.', table: 'po_indents', select: '*, po_indent_items(qty,est_rate)',
+  return wfList({ key: 'indent', title: 'Indent', hint: 'A request for something to be bought or done: WRF (work at site) or MIS (finished goods). It is approved first, then sourced (quotes) or ordered directly.', table: 'po_indents', select: '*, po_indent_items(qty,est_rate)',
     open: ['draft', 'submitted', 'approved', 'sourcing'], statuses: ['draft', 'submitted', 'approved', 'sourcing', 'ordered', 'cancelled'], route: '#/po/indent/', newBtn: '+ New indent', empty: 'No indents yet.',
     map: r => ({ ...r, _val: (r.po_indent_items || []).reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0), _n: (r.po_indent_items || []).length }),
     bar: (st, rows) => `<label class="inl">From <input type="date" data-xf="from" value="${esc(st.from || '')}"></label><label class="inl">To <input type="date" data-xf="to" value="${esc(st.to || '')}"></label>
@@ -270,8 +270,19 @@ async function poRfqPrint(id) {
 
 /* ---------- Source: RFQ, quotes, comparison, award ---------- */
 const RF = { d: null, items: [], vendors: [], quotes: [], inv: [] };
+/* Email a vendor: opens the user's own email app with the RFQ filled in. Nothing is sent by the app. */
+const rfEmBtn = v => RF.d && RF.d.status !== 'cancelled' ? ` <a data-em="${v}" style="cursor:pointer;text-decoration:underline;font-size:12px" title="Open an email to this vendor">Email</a>` : '';
+function rfEmail(vid) {
+  const d = RF.d, v = poVend(vid) || {}, pr = poProj(d.project_id) || {};
+  if (!v.email) { toast('No email address for ' + (v.name || 'this vendor') + '. Add it in Masters > Vendors.'); return; }
+  const lines = RF.items.map((it, i) => `${i + 1}. ${it.item_name}${it.description ? ' - ' + it.description : ''} | ${it.unit || '-'} | Qty ${numv(it.qty)}`);
+  const body = `Dear ${v.contact || v.name || 'Sir / Madam'},\n\nPlease send your best quotation for the following.\n\nRFQ: ${d.rfq_no}\nProject: ${pr.name || ''}${d.title ? '\nFor: ' + d.title : ''}${d.due_date ? '\nPlease reply by: ' + poDate(d.due_date) : ''}\n\nItems:\n${lines.join('\n')}\n${d.notes ? '\nNotes: ' + d.notes + '\n' : ''}\nPlease mention your rate for each item, GST, delivery time, and payment terms.\n\nThank you.`;
+  const url = 'mailto:' + encodeURIComponent(v.email).replace(/%40/g, '@') + '?subject=' + encodeURIComponent('Request for quotation ' + d.rfq_no + (pr.name ? ' - ' + pr.name : '')) + '&body=' + encodeURIComponent(body);
+  if (url.length > 1900) toast('The item list is long; the email may be cut off. Check it before sending.');
+  window.location.href = url;
+}
 async function poRfqs() {
-  return wfList({ key: 'rfq', title: '2. Source (RFQ and quotes)', hint: 'Ask vendors for rates, compare them side by side and award one vendor. Skippable: an approved indent can also be ordered directly.', table: 'po_rfqs', select: '*',
+  return wfList({ key: 'rfq', title: 'RFQ2 (RFQ and quotes)', hint: 'Ask vendors for rates, compare them side by side and award one vendor. Skippable: an approved indent can also be ordered directly.', table: 'po_rfqs', select: '*',
     open: ['draft', 'open', 'submitted', 'awarded'], statuses: ['draft', 'open', 'submitted', 'awarded', 'ordered', 'cancelled'], route: '#/po/rfq/', empty: 'No RFQs yet.',
     newBtn: poCan('procurement', 'admin') ? '+ New RFQ' : '',
     cols: [['Number', r => `<b>${esc(r.rfq_no)}</b>`, 'nw', 1], ['Project', r => poProjName(r.project_id)], ['Title', r => r.title || '-', 'cut'], ['Due', r => r.due_date ? poDate(r.due_date) : '-', 'nw'], ['Created by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
@@ -329,16 +340,17 @@ async function poRfq(id) {
         <div class="wide2"><label>Notes to vendors</label>${draft ? `<textarea id="rfnotes" rows="2">${esc(d.notes)}</textarea>` : `<div class="ro">${esc(d.notes) || '-'}</div>`}</div></div>
         ${d.indent_id ? `<p class="mute">From indent <a href="#/po/indent/${d.indent_id}">open</a></p>` : ''}</div>
       <div class="card"><div class="ph"><h3 style="margin:0">Vendors invited</h3></div>
-        <div id="rfven">${RF.vendors.map(v => `<span class="chip on">${esc(vName(v))}${draft ? ` <b data-rv="${v}" style="cursor:pointer">&times;</b>` : ''}</span>`).join('') || '<span class="mute">None yet.</span>'}</div>
+        <div id="rfven">${RF.vendors.map(v => `<span class="chip on">${esc(vName(v))}${draft ? ` <b data-rv="${v}" style="cursor:pointer">&times;</b>` : ''}${rfEmBtn(v)}</span>`).join('') || '<span class="mute">None yet.</span>'}</div>
         ${draft ? `<div class="filters" style="margin-top:8px"><input id="rfvin" list="rfvl" placeholder="Type a vendor name and press Add"><datalist id="rfvl">${PO.vendors.filter(v => v.active).map(v => `<option value="${esc(v.name)}"></option>`).join('')}</datalist><button class="btn sec sm" id="rfvadd">Add</button></div>` : ''}</div>
       ${draft ? `<div class="card"><div class="ph"><h3 style="margin:0">Items</h3><div class="pa"><button class="btn sec sm" id="rfpick">+ From item master</button><button class="btn sec sm" id="rffree">+ Free line</button></div></div>
         <div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>Unit</th><th class="num">Qty</th><th class="num">GST %</th><th></th></tr></thead><tbody id="rfit">${rfDraftRows()}</tbody></table></div></div>`
       : `<div class="card"><h3 style="margin-top:0">Quotes and comparison</h3>${compare()}</div>`}
     </div><div>${sideBoxes}</div></div>`;
   $('#rcr').onclick = () => go('#/po/rfqs');
+  $('#rfven').addEventListener('click', ev => { const b = ev.target.closest('[data-em]'); if (b) rfEmail(b.dataset.em); });
   if (draft) {
     const fresh = () => { $('#rfit').innerHTML = rfDraftRows(); };
-    const venBox = () => { $('#rfven').innerHTML = RF.vendors.map(v => `<span class="chip on">${esc(vName(v))} <b data-rv="${v}" style="cursor:pointer">&times;</b></span>`).join('') || '<span class="mute">None yet.</span>'; };
+    const venBox = () => { $('#rfven').innerHTML = RF.vendors.map(v => `<span class="chip on">${esc(vName(v))} <b data-rv="${v}" style="cursor:pointer">&times;</b>${rfEmBtn(v)}</span>`).join('') || '<span class="mute">None yet.</span>'; };
     view.oninput = e => { const tr = e.target.closest('#rfit tr[data-i]'); if (tr && e.target.dataset.f) RF.items[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; };
     $('#rfit').onclick = ev => { const b = ev.target.closest('[data-del]'); if (b) { RF.items.splice(Number(b.dataset.del), 1); fresh(); } };
     $('#rfven').onclick = ev => { const b = ev.target.closest('[data-rv]'); if (b) { RF.vendors = RF.vendors.filter(x => x !== b.dataset.rv); venBox(); } };

@@ -4,7 +4,7 @@
 /* ---------- Receive ---------- */
 const RC = { d: null, lines: [] };
 async function poReceipts() {
-  return wfList({ key: 'receipt', title: '4. Receive (goods received / work done)', hint: 'Record what actually arrived or was completed against an issued PO / WO. Accepted quantities feed the 3-way match and Install.', table: 'po_receipts',
+  return wfList({ key: 'receipt', title: 'Receive (goods received / work done)', hint: 'Record what actually arrived or was completed against an issued PO / WO. Accepted quantities feed the 3-way match and Install.', table: 'po_receipts',
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/receipt/', newBtn: '+ New receipt', empty: 'No receipts yet.',
     cols: [['GRN', r => `<b>${esc(r.grn_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Date', r => poDate(r.received_date), 'nw'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Receive against which order?', async id => { go('#/po/receipt/' + await rpc('receipt_create', { p_doc: id })); }) });
@@ -41,7 +41,7 @@ async function poReceipt(id) {
 
 /* ---------- Invoice and payment ---------- */
 async function poInvoices() {
-  return wfList({ key: 'invoice', title: '5. Pay (invoices and payments)', hint: 'Book a supplier bill or an advance against an issued PO / WO. The 3-way match compares ordered, received and invoiced values; a mismatch is flagged to the approver, not blocked.', table: 'po_invoices',
+  return wfList({ key: 'invoice', title: 'Pay (invoices and payments)', hint: 'Book a supplier bill or an advance against an issued PO / WO. The 3-way match compares ordered, received and invoiced values; a mismatch is flagged to the approver, not blocked.', table: 'po_invoices',
     open: ['draft', 'submitted', 'approved', 'part_paid'], statuses: ['draft', 'submitted', 'approved', 'part_paid', 'paid'], route: '#/po/invoice/', newBtn: '+ New invoice', empty: 'No invoices yet.',
     cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : r.kind === 'ra' ? 'RA bill ' + (r.ra_no || '') : r.kind === 'final' ? 'Final certificate' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'], ['Match', r => r.match_flag ? '<span class="badge po-void" title="3-way match mismatch">Mismatch</span>' : '', '', 1], ['Accounts', r => r.handed_at ? 'Sent' : (['approved', 'part_paid', 'paid'].includes(r.status) ? '<span class="mute">not sent</span>' : '')], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Invoice against which order?', async id => { go('#/po/invoice/new-' + id); }) });
@@ -103,7 +103,7 @@ async function poInvoice(id) {
 /* ---------- Install ---------- */
 const IS = { d: null, lines: [] };
 async function poInstalls() {
-  return wfList({ key: 'install', title: '6. Install (received items become assets)', hint: 'Approved receipts can be installed into a room or the store. On approval the assets are created with tags, ready for QR labels.', table: 'po_installs',
+  return wfList({ key: 'install', title: 'Install (received items become assets)', hint: 'Approved receipts can be installed into a room or the store. On approval the assets are created with tags, ready for QR labels.', table: 'po_installs',
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/install/', newBtn: poCan('procurement', 'admin') ? '+ New install' : '', empty: 'No installs yet.',
     cols: [['Number', r => `<b>${esc(r.install_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Project', r => propName(r.property_id)], ['Where', r => r.to_store ? 'Store' : (S.allRooms.find(x => x.id === r.room_id) || {}).name || '-'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Install items from which order?', async id => { go('#/po/install/' + await rpc('install_create', { p_doc: id })); }) });

@@ -204,9 +204,9 @@ const setItems = () => {
 };
 /* Masters: one tab strip, top-down (organisation, places, assets, procurement). 'a' = asset side, 'p' = PO side */
 const MASTER_TABS = [['company', 'Company', 'c', '#/masters/company'],
-  ['floors', 'Floors', 'a', '#/masters/floors'], ['rtypes', 'Room types', 'a', '#/masters/rtypes'], ['rooms', 'Rooms', 'a', '#/masters/rooms'],
+  ['projects', 'Projects', 'p', '#/po/masters/projects'], ['floors', 'Floors', 'a', '#/masters/floors'], ['rtypes', 'Room types', 'a', '#/masters/rtypes'], ['rooms', 'Rooms', 'a', '#/masters/rooms'],
   ['cats', 'Asset categories', 'a', '#/masters/cats'], ['items', 'Items & Assets', 'x', ''],
-  ['vendors', 'Vendors', 'p', '#/po/masters/vendors'], ['projects', 'Projects', 'p', '#/po/masters/projects'], ['terms', 'Terms', 'p', '#/po/masters/terms'], ['settings', 'PO settings', 'p', '#/po/masters/settings']];
+  ['vendors', 'Vendors', 'p', '#/po/masters/vendors'], ['terms', 'Terms', 'p', '#/po/masters/terms'], ['settings', 'PO settings', 'p', '#/po/masters/settings']];
 const mastersTabs = () => {
   const p = !!(S.mods.po && poCan('procurement', 'admin')), a = !!(S.mods.asset && canEdit());
   return MASTER_TABS.filter(t => t[2] === 'p' ? p : t[2] === 'a' ? a : (p || a)).map(t => t[2] === 'x' ? [t[0], t[1], t[2], p ? '#/po/masters/items' : '#/assets'] : t[2] === 'c' ? [t[0], t[1], t[2], p ? '#/po/companies' : '#/masters/company'] : t);
