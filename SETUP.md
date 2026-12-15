@@ -201,3 +201,11 @@ No database change. Replace `index.html` and `app.js` on GitHub (keep your `conf
   - Property panel: **Print QR** for the property and **To audit** (opens that property's pending list).
   - Print QR opens with the Property, Floor, Room type and Room already chosen.
 - **To go back to v11:** put the old `index.html` and `app.js` (in `asset-app-v11-rollback.zip`) back on GitHub. Nothing in the database needs undoing.
+
+## v28 - RFQ2 mandatory, yearly budgets, dashboard
+Run `poschema28.sql` in the Supabase SQL editor, then upload `po2.js`, `po3.js`, `po4.js` and `index.html`.
+- Every approved indent must go through RFQ2: the "Order directly" button is gone and the server rejects the old route. "+ New PO / WO" is unchanged.
+- Budget: enter one amount for the year (spread equally over 12 months), or tick "Enter month by month".
+- Dashboard: headline summary, five KPI cards, budget vs spend running-total chart (All / CAPEX / OPEX) with a year-end pace note, budget health by project (green under 80%, amber 80 to 100%, red over), and a Needs attention list. Financial year selector added. Older charts sit under "Spend analysis".
+- Discard page heading has no number; the "Latest version only" checkbox lines up with its label.
+- Rollback: previous po2.js, po3.js, po4.js, index.html, and the commented block at the bottom of `poschema28.sql`.

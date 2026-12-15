@@ -144,7 +144,7 @@ async function poInstall(id) {
 /* ---------- Discard ---------- */
 const DIS_METHOD = { scrap: 'Scrap', sold: 'Sold', donated: 'Donated', lost: 'Lost', beyond_repair: 'Beyond repair' };
 async function poDiscards() {
-  return wfList({ key: 'discard', title: '8. Discard (write-off)', hint: 'Take an asset out of service with a reason and approval. The asset is deactivated with its full history kept, never deleted.', table: 'po_discards', select: '*, assets(tag_no,item_type,property_id)',
+  return wfList({ key: 'discard', title: 'Discard (write-off)', hint: 'Take an asset out of service with a reason and approval. The asset is deactivated with its full history kept, never deleted.', table: 'po_discards', select: '*, assets(tag_no,item_type,property_id)',
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/discard/', newBtn: '+ New discard', empty: 'No discards yet.',
     cols: [['Number', r => `<b>${esc(r.discard_no)}</b>`, 'nw', 1], ['Asset', r => r.assets ? `${tagOf(r.assets)} ${r.assets.item_type}` : '-'], ['Project', r => r.assets ? propName(r.assets.property_id) : ''], ['Method', r => DIS_METHOD[r.method] || r.method], ['Recovery', r => poMoney0(r.recovery_value), 'num'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => modal({ title: 'New discard', body: `<label>Asset tag number</label><input id="dtag" inputmode="numeric" placeholder="e.g. 1234 or AST-01234"><label>Method</label><select id="dmeth">${Object.entries(DIS_METHOD).map(e => `<option value="${e[0]}">${e[1]}</option>`).join('')}</select>

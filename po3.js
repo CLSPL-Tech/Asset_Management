@@ -170,7 +170,7 @@ async function poIndent(id) {
   if (['cancelled', 'approved', 'sourcing', 'ordered'].includes(d.status) && (proc || d.requested_by === S.userId)) acts.push('<button class="btn sec" id="inre">Re-initiate</button>');
   acts.push('<button class="btn sec" id="inprint">Print form</button>');
   if (poCan('admin') && d.status !== 'draft') acts.push('<button class="btn sec" id="infix">Correct project / CAPEX-OPEX</button>');
-  if (proc && ['approved', 'sourcing'].includes(d.status)) acts.push('<button class="btn" id="inrfq">Get quotes (RFQ)</button><button class="btn sec" id="indir">Order directly</button>');
+  if (proc && ['approved', 'sourcing'].includes(d.status)) acts.push('<button class="btn" id="inrfq">Get quotes (RFQ2)</button>');
   const steps = [['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved'], ['sourcing', 'Sourcing'], ['ordered', 'Ordered']];
   view.innerHTML = `<p class="crumbs"><a id="icr">Indents</a> / ${esc(d.indent_no)}</p>${pageHead(`${esc(d.indent_no)} ${wfBadge(d.status)}`, acts.join(''))}
     ${d.status === 'cancelled' ? '<p class="err">Cancelled.</p>' : wfStepper(steps, d.status)}
@@ -209,8 +209,6 @@ async function poIndent(id) {
   on3('inre', async () => { if (!(await confirmBox('Make a new draft indent with the same details and items? The old one stays as it is.', 'Re-initiate', false))) return; go('#/po/indent/' + await rpc('indent_reinitiate', { p_id: d.id })); });
   on3('incan', async () => { if (!(await confirmBox('Cancel this indent?', 'Cancel indent'))) return; await rpc('indent_cancel', { p_id: d.id }); reload(); });
   on3('inrfq', async () => { const r = await rpc('rfq_create', { p_project: null, p_indent: d.id }); go('#/po/rfq/' + r); });
-  on3('indir', async () => modal({ title: 'Order directly (skip quotes)', body: '<label>Type</label><select id="idt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select><p class="mute">A draft is created with these items and the estimated rates. Choose the vendor and final rates on the document.</p>', save: 'Create draft',
-    onSave: async () => { go('#/po/doc/' + await rpc('indent_create_po', { p_id: d.id, p_type: mval('idt') })); } }));
   flowRender('indent', d.id, reload).catch(() => { }); evRender('indent', d.id);
 }
 
@@ -282,7 +280,7 @@ function rfEmail(vid) {
   window.location.href = url;
 }
 async function poRfqs() {
-  return wfList({ key: 'rfq', title: 'RFQ2 (RFQ and quotes)', hint: 'Ask vendors for rates, compare them side by side and award one vendor. Skippable: an approved indent can also be ordered directly.', table: 'po_rfqs', select: '*',
+  return wfList({ key: 'rfq', title: 'RFQ2 (RFQ and quotes)', hint: 'Ask vendors for rates, compare them side by side and award one vendor. Every approved indent goes through RFQ2 before an order is made.', table: 'po_rfqs', select: '*',
     open: ['draft', 'open', 'submitted', 'awarded'], statuses: ['draft', 'open', 'submitted', 'awarded', 'ordered', 'cancelled'], route: '#/po/rfq/', empty: 'No RFQs yet.',
     newBtn: poCan('procurement', 'admin') ? '+ New RFQ' : '',
     cols: [['Number', r => `<b>${esc(r.rfq_no)}</b>`, 'nw', 1], ['Project', r => poProjName(r.project_id)], ['Title', r => r.title || '-', 'cut'], ['Due', r => r.due_date ? poDate(r.due_date) : '-', 'nw'], ['Created by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],

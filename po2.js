@@ -155,27 +155,31 @@ async function poReports() {
 /* ---------- dashboard ---------- */
 const PO_MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function poMonthLabel(l) { const m = /^(\d{4})-(\d{2})/.exec(String(l)); return m ? (PO_MN[Number(m[2]) - 1] || m[2]) + ' ' + m[1] : String(l); }
-const PDASH = { from: '', to: '', vend: '', proj: '' };
+const PDASH = { from: '', to: '', vend: '', proj: '', fy: null, tt: 'all', tr: null };
 async function poDash() {
-  await poLoad();
-  view.innerHTML = pageHead('Procurement dashboard', '') + `<div class="card"><div class="filters"><label class="inl">From <input type="date" id="df" value="${PDASH.from}"></label><label class="inl">To <input type="date" id="dt" value="${PDASH.to}"></label>
+  await poLoad(); if (PDASH.fy == null) PDASH.fy = poFyNow();
+  view.innerHTML = pageHead('Dashboard', '') + `<div class="card"><div class="filters"><select id="dfy" title="Financial year (for budget)">${[poFyNow() - 2, poFyNow() - 1, poFyNow(), poFyNow() + 1].map(y => `<option value="${y}" ${PDASH.fy === y ? 'selected' : ''}>FY ${poFyLabel(y)}</option>`).join('')}</select><label class="inl">From <input type="date" id="df" value="${PDASH.from}"></label><label class="inl">To <input type="date" id="dt" value="${PDASH.to}"></label>
     <select id="dv"><option value="">All vendors</option>${PO.vendors.map(v => `<option value="${v.id}" ${PDASH.vend === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>
     <select id="dp"><option value="">All projects</option>${PO.projects.map(v => `<option value="${v.id}" ${PDASH.proj === v.id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div></div><div id="dres"><p class="mute">Loading...</p></div>`;
   const load = async () => {
-    Object.assign(PDASH, { from: $('#df').value, to: $('#dt').value, vend: $('#dv').value, proj: $('#dp').value });
+    Object.assign(PDASH, { fy: Number($('#dfy').value), from: $('#df').value, to: $('#dt').value, vend: $('#dv').value, proj: $('#dp').value });
     const { data: r, error } = await sb.rpc('po_dashboard', { p_from: PDASH.from || null, p_to: PDASH.to || null, p_vendor: PDASH.vend || null, p_project: PDASH.proj || null }); if (error) throw error;
     const tv = r.top_vendors || [], tp = r.top_projects || [];
     const ds = await rpc('po_dash_status', { p_project: PDASH.proj || null });
-    let bs = null; try { bs = await rpc('po_budget_summary', { p_fy: poFyNow(), p_project: PDASH.proj || null }); } catch (e) { bs = null; }
+    const fyP = { p_fy: PDASH.fy, p_project: PDASH.proj || null }, safe = async (p, d) => { try { return await p; } catch (e) { return d; } };
+    const today = new Date().toLocaleDateString('en-CA');
+    const [bs, tr, ib, rd] = await Promise.all([safe(rpc('po_budget_summary', fyP), null), safe(rpc('po_budget_trend', fyP), null), safe(rpc('po_inbox', { p_mode: 'todo' }), []),
+      safe(sb.from('po_rfqs').select('id,rfq_no,title,due_date,status').in('status', ['draft', 'open']).lt('due_date', today).order('due_date').then(x => x.data || []), [])]);
+    PDASH.tr = tr;
     const ex = await rpc('po_dash_expense', { p_from: PDASH.from || null, p_to: PDASH.to || null, p_vendor: PDASH.vend || null, p_project: PDASH.proj || null });
     const tiles = [['quotation', 'Quotation', '#/po/rfqs'], ['order_pending', 'Order pending', '#/po/indents'], ['order_approval', 'Order approval pending', '#/po/docs', 'submitted'], ['cert_pending', 'Payment certificate pending', '#/po/invoices'],
       ['pay_pending', 'Payment pending', '#/po/invoices'], ['delivery_pending', 'Delivery pending', '#/po/receipts'], ['install_pending', 'Installation pending', '#/po/installs']];
+    const ctx = { bs, tr, ds, ib, rd, r };
     const cx = [['CAPEX', Number(ds.capex), '#B5532D'], ['OPEX', Number(ds.opex), '#111111'], ...(Number(ds.other_exp) ? [['Not set', Number(ds.other_exp), '#9a8f7d']] : [])];
-    $('#dres').innerHTML = `<div class="stats">${tiles.map(t => `<div class="stat clk" data-go="${t[2]}" data-st="${t[3] || ''}"><b>${ds[t[0]]}</b><span>${t[1]}</span></div>`).join('')}</div>
+    $('#dres').innerHTML = `${poBannerHtml(ctx)}${poKpiHtml(ctx)}<div class="dgrid"><div><div class="card" id="dtrend">${poTrendHtml(tr, PDASH.tt)}</div>${poHealthHtml(bs)}</div><div>${poAttnHtml(ctx)}</div></div>${poBudgetCard(bs)}<h3 class="sec">Spend analysis</h3>
       <div class="card"><h3 style="margin-top:0">CAPEX vs OPEX</h3>${hbars(cx.map(c => ({ label: c[0], segs: [[c[1], c[2], c[0]]], note: poShort(c[1]) })))}</div>
       <div class="card"><h3 style="margin-top:0">CAPEX and OPEX by project</h3>${(ex.by_project || []).length ? `<div style="max-height:420px;overflow:auto">${hbars(ex.by_project.map(p => ({ label: p.name, segs: [[Number(p.capex), '#B5532D', 'CAPEX'], [Number(p.opex), '#111111', 'OPEX'], [Number(p.other), '#9a8f7d', 'Not set']], note: poShort(p.total) })))}</div><p class="mute"><span style="color:#B5532D">&#9632;</span> CAPEX &nbsp; <span style="color:#111111">&#9632;</span> OPEX &nbsp; <span style="color:#9a8f7d">&#9632;</span> Expense type not set</p>` : '<p class="mute">No data.</p>'}</div>
       <div class="card"><h3 style="margin-top:0">Expenses by year</h3>${(ex.by_year || []).length ? `<div class="tw"><table><thead><tr><th>Year</th><th class="num">CAPEX</th><th class="num">OPEX</th><th class="num">Not set</th><th class="num">Total</th></tr></thead><tbody>${ex.by_year.map(y => `<tr><td><b>${y.year == null ? 'No date' : y.year}</b></td><td class="num">${poMoney0(y.capex)}</td><td class="num">${poMoney0(y.opex)}</td><td class="num">${poMoney0(y.other)}</td><td class="num"><b>${poMoney0(y.total)}</b></td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No data.</p>'}</div>
-      ${poBudgetCard(bs)}
       <p class="mute">Spend counts the latest issued version of each PO / WO. The year is the document date (calendar year).</p>
       <div class="stats"><div class="stat"><b>${poShort(r.spend)}</b><span>Total spend</span></div><div class="stat"><b>${r.docs}</b><span>Documents</span></div><div class="stat"><b>${r.vendors}</b><span>Vendors</span></div><div class="stat"><b>${r.projects}</b><span>Projects</span></div><div class="stat"><b>${r.concentration}%</b><span>Top 5 vendor share</span></div>
       <div class="stat clk" id="dd"><b>${r.drafts}</b><span>Drafts</span></div><div class="stat clk" id="da"><b>${r.awaiting_issue}</b><span>Approved, to issue</span></div></div>
@@ -185,9 +189,11 @@ async function poDash() {
       <div class="card"><h3 style="margin-top:0">Top projects</h3>${tp.length ? hbars(tp.map(v => ({ label: v.name, segs: [[Number(v.amount), '#111111', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div></div>
       <div class="card"><h3 style="margin-top:0">High value documents (Rs. 10 lakh and above)</h3>${(r.high_value || []).length ? `<div class="tw"><table><thead><tr><th>Number</th><th>Vendor</th><th>Project</th><th class="num">Amount</th></tr></thead><tbody>${r.high_value.map(h => `<tr class="clk" data-id="${h.id}"><td>${esc(h.base_no)}-A${h.amend_no}</td><td>${esc(h.vendor)}</td><td>${esc(h.project)}</td><td class="num">${poMoney0(h.amount)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">None.</p>'}</div>`;
     $('#dres').onclick = e => { const tl = e.target.closest('.stat[data-go]'); if (tl) { if (tl.dataset.st) Object.assign(PL, { st: tl.dataset.st, page: 0, latest: true }); return go(tl.dataset.go); } const tr = e.target.closest('tr.clk'); if (tr) go('#/po/doc/' + tr.dataset.id); };
+    $('#dtrend').onclick = e => { const b = e.target.closest('[data-tt]'); if (b) { PDASH.tt = b.dataset.tt; $('#dtrend').innerHTML = poTrendHtml(PDASH.tr, PDASH.tt); } };
+    $('#dres').addEventListener('click', e => { const g = e.target.closest('[data-go2]'); if (!g) return; if (g.dataset.st2) Object.assign(PL, { st: g.dataset.st2, page: 0, latest: true }); go(g.dataset.go2); });
     $('#dd').onclick = () => { Object.assign(PL, { st: 'draft', page: 0, latest: true }); go('#/po/docs'); }; $('#da').onclick = () => { Object.assign(PL, { st: 'approved', page: 0, latest: true }); go('#/po/docs'); };
   };
-  ['df', 'dt', 'dv', 'dp'].forEach(id => { $('#' + id).onchange = () => load().catch(fail); });
+  ['dfy', 'df', 'dt', 'dv', 'dp'].forEach(id => { $('#' + id).onchange = () => load().catch(fail); });
   await load();
 }
 
@@ -390,30 +396,123 @@ async function poBudget() {
 }
 function poBudgetEdit(projId, type, after) {
   const fy = PB.fy == null ? poFyNow() : PB.fy;
+  const spread = t => { const each = Math.floor(t / 12 * 100) / 100; let left = Math.round(t * 100) / 100; return PB_MONTHS.map((m, i) => { const v = i === 11 ? Math.round(left * 100) / 100 : each; left -= v; return v; }); };
+  const showMonths = on => { $('#bmg').style.display = on ? '' : 'none'; $('#bmm').checked = on; };
   const fill = async () => {
-    const p = $('#bep').value, t = $('#bet').value; if (!p) { PB_MONTHS.forEach((m, i) => { $('#bm' + i).value = ''; }); $('#bt').value = ''; return; }
+    const p = $('#bep').value, t = $('#bet').value; if (!p) { PB_MONTHS.forEach((m, i) => { $('#bm' + i).value = ''; }); $('#bt').value = ''; showMonths(false); return; }
     const { data, error } = await sb.from('po_budget_months').select('month_no,amount').eq('project_id', p).eq('fy', fy).eq('expense_type', t);
     if (error) return fail(error);
     const m = {}; (data || []).forEach(r => { m[r.month_no] = Number(r.amount); });
     PB_MONTHS.forEach((x, i) => { $('#bm' + i).value = m[i + 1] ? m[i + 1] : ''; });
-    $('#bt').value = (data || []).length ? (data || []).reduce((n, r) => n + Number(r.amount), 0) : '';
+    const tot = (data || []).reduce((n, r) => n + Number(r.amount), 0);
+    $('#bt').value = tot || '';
+    // equal months (or nothing saved yet) = a plain yearly amount; anything else shows the month-by-month grid
+    const vals = PB_MONTHS.map((x, i) => m[i + 1] || 0), eq = spread(tot);
+    showMonths(tot > 0 && vals.some((v, i) => Math.abs(v - eq[i]) > 0.011));
   };
   modal({ title: 'Budget, FY ' + poFyLabel(fy), save: 'Save budget', after,
     body: `<div class="row"><div><label>Project</label><select id="bep"><option value="">Choose project</option>${PO.projects.filter(p => p.active).map(p => `<option value="${p.id}" ${p.id === projId ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
       <div><label>Type</label><select id="bet"><option ${type === 'CAPEX' ? 'selected' : ''}>CAPEX</option><option ${type === 'OPEX' ? 'selected' : ''}>OPEX</option></select></div>
-      <div><label>Year total (Rs.)</label><input id="bt" type="number" min="0" step="any"></div></div>
-      <button class="btn sec sm" id="bsp" type="button" style="margin:6px 0">Spread the year total equally</button>
-      <div class="row">${PB_MONTHS.map((m, i) => `<div><label>${m} ${i < 9 ? fy : fy + 1}</label><input id="bm${i}" type="number" min="0" step="any"></div>`).join('')}</div>
-      <p class="mute">Enter the amount for each month, or spread the year total equally and then change single months. Leave a month empty for zero.</p>`,
+      <div><label>Budget for the year (Rs.)</label><input id="bt" type="number" min="0" step="any"></div></div>
+      <p class="mute" style="margin:6px 0">Enter one amount for the whole year. It is shared equally over the 12 months for the month and year-to-date views.</p>
+      <label class="chk"><input type="checkbox" id="bmm"> Enter month by month instead</label>
+      <div id="bmg" style="display:none"><div class="row">${PB_MONTHS.map((m, i) => `<div><label>${m} ${i < 9 ? fy : fy + 1}</label><input id="bm${i}" type="number" min="0" step="any"></div>`).join('')}</div>
+      <p class="mute">Leave a month empty for zero. The year total is the sum of the months.</p></div>`,
     init: () => {
       $('#bep').onchange = fill; $('#bet').onchange = fill;
-      $('#bsp').onclick = () => { const t = Number($('#bt').value) || 0, each = Math.floor(t / 12 * 100) / 100; let left = Math.round(t * 100) / 100; PB_MONTHS.forEach((m, i) => { const v = i === 11 ? Math.round(left * 100) / 100 : each; $('#bm' + i).value = v || ''; left -= v; }); };
+      $('#bmm').onchange = e => { if (e.target.checked && !PB_MONTHS.some((m, i) => Number($('#bm' + i).value))) { const t = Number($('#bt').value) || 0; spread(t).forEach((v, i) => { $('#bm' + i).value = v || ''; }); } showMonths(e.target.checked); };
       fill();
     },
     onSave: async () => {
       if (!mval('bep')) throw new Error('Choose a project.');
-      const months = PB_MONTHS.map((m, i) => Number($('#bm' + i).value) || 0);
+      let months;
+      if ($('#bmm').checked) months = PB_MONTHS.map((m, i) => Number($('#bm' + i).value) || 0);
+      else { const t = Number($('#bt').value); if (!(t >= 0) || $('#bt').value === '') throw new Error('Enter the budget for the year.'); months = spread(t); }
       const { error } = await sb.rpc('po_budget_save', { p_project: mval('bep'), p_fy: fy, p_type: mval('bet'), p_months: months }); if (error) throw error;
       toast('Budget saved');
     } });
+}
+
+/* ---------- Dashboard: headline, budget trend, budget health, needs attention ---------- */
+const DG = '#16a34a', DA = '#f59e0b', DR = '#dc2626';
+const dN = v => Number(v) || 0;
+const dTot = (bs, k) => ((bs && bs.totals) || []).filter(x => x.et === 'CAPEX' || x.et === 'OPEX').reduce((n, x) => n + dN(x[k]), 0);
+const dMonthly = (tr, key, type) => { const a = Array(12).fill(0); ((tr && tr.rows) || []).forEach(r => { if (type === 'all' || r.et === type) a[r.n - 1] += dN(r[key]); }); return a; };
+const dCum = a => { let s = 0; return a.map(v => (s += v)); };
+function dSpark(vals, color) {
+  const max = Math.max(1, ...vals), w = 90, h = 34;
+  const pts = vals.map((v, i) => (w * i / (vals.length - 1)).toFixed(1) + ',' + (h - 3 - (h - 6) * v / max).toFixed(1)).join(' ');
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+function dProjStats(bs) {                       // per project, full-year budget against committed (CAPEX and OPEX rows only)
+  const m = {};
+  ((bs && bs.rows) || []).forEach(r => { const p = m[r.project_id] || (m[r.project_id] = { name: r.name, budget: 0, committed: 0, noBudget: 0 });
+    if (r.et === 'CAPEX' || r.et === 'OPEX') { p.budget += dN(r.budget_year); p.committed += dN(r.committed_year); if (!dN(r.budget_year)) p.noBudget += dN(r.committed_year); } else p.noBudget += dN(r.committed_year); });
+  return Object.values(m);
+}
+function poBannerHtml(c) {
+  const bs = c.bs; if (!bs) return '';
+  const by = dTot(bs, 'budget_ytd'), cy = dTot(bs, 'committed_ytd'), ps = dProjStats(bs).filter(p => p.budget > 0);
+  const over = ps.filter(p => p.committed > p.budget).length, none = dProjStats(bs).filter(p => p.noBudget > 0 && p.budget === 0).length;
+  const msg = by > 0 ? `<b>${poShort(cy)}</b> committed against <b>${poShort(by)}</b> budgeted to date (<b>${Math.round(100 * cy / by)}%</b> used).` : `<b>${poShort(cy)}</b> committed so far this year. No budget is set yet, so there is nothing to compare against.`;
+  return `<div class="banner"><div class="bt">FY ${esc(bs.fy_label)}</div><div>${msg}${ps.length ? ` ${over ? `<span style="color:${DR}"><b>${over}</b> project${over > 1 ? 's are' : ' is'} over its yearly budget.</span>` : `<span style="color:${DG}">No project is over its yearly budget.</span>`}` : ''}${none ? ` ${none} project${none > 1 ? 's have' : ' has'} spend but no budget.` : ''}</div></div>`;
+}
+function poKpiHtml(c) {
+  const { bs, tr, ds, ib, r } = c;
+  const cm = dMonthly(tr, 'committed', 'all'), m = tr ? tr.month_no : 0;
+  const cur = m >= 1 ? cm[m - 1] : 0, prev = m >= 2 ? cm[m - 2] : 0;
+  const delta = tr && tr.current && prev > 0 ? Math.round(100 * (cur - prev) / prev) : null;
+  const by = dTot(bs, 'budget_ytd'), cy = dTot(bs, 'committed_ytd'), pct = by > 0 ? Math.round(100 * cy / by) : null;
+  const col = pct == null ? '#9a8f7d' : pct > 100 ? DR : pct >= 80 ? DA : DG;
+  const k = (label, val, sub, color, go, extra) => `<div class="kpi ${go ? 'clk' : ''}" style="border-top:3px solid ${color}" ${go ? `data-go2="${go}"` : ''}><div class="kl">${label}</div><div class="kv">${val}</div><div class="ks">${sub}</div>${extra || ''}</div>`;
+  return `<div class="kpis">
+    ${k('Committed this year', poShort(dTot(bs, 'committed_year')), delta == null ? 'PO / WO value, latest versions' : `This month ${delta >= 0 ? '+' : ''}${delta}% vs last month`, '#B5532D', '', dSpark(cm, '#B5532D'))}
+    ${k('Budget used (to date)', pct == null ? '-' : pct + '%', pct == null ? 'No budget set' : `${poShort(cy)} of ${poShort(by)}`, col, '#/po/budget')}
+    ${k('Waiting for approval', (ib || []).length, (ib || []).length ? 'Open My approvals' : 'Nothing waiting for you', (ib || []).length ? DA : DG, '#/po/inbox')}
+    ${k('Indents and RFQs open', dN(ds.order_pending) + dN(ds.quotation), `${dN(ds.order_pending)} awaiting RFQ2, ${dN(ds.quotation)} out for quotes`, '#111111', '#/po/indents')}
+    ${k('Payments pending', dN(ds.pay_pending) + dN(ds.cert_pending), `${dN(ds.cert_pending)} certificates, ${dN(ds.pay_pending)} to pay`, '#7c3aed', '#/po/invoices')}
+  </div>`;
+}
+function poTrendHtml(tr, type) {
+  if (!tr) return '<h3 style="margin-top:0">Budget vs spend</h3><p class="mute">The trend is not available yet.</p>';
+  const m = tr.month_no, shown = Math.min(12, m);
+  const bud = dCum(dMonthly(tr, 'budget', type)), com = dCum(dMonthly(tr, 'committed', type)), act = dCum(dMonthly(tr, 'actual', type));
+  const hasBud = bud[11] > 0;
+  const W = 720, H = 270, L = 58, R = 16, T = 14, B = 32, ymaxRaw = Math.max(1, hasBud ? bud[11] : 0, com[Math.max(0, shown - 1)] || 0, act[Math.max(0, shown - 1)] || 0) * 1.08;
+  const step = Math.pow(10, Math.floor(Math.log10(ymaxRaw / 4))), nice = [1, 2, 2.5, 5, 10].map(x => x * step).find(x => ymaxRaw / x <= 4) || step * 10, ymax = nice * 4;
+  const x = i => L + (W - L - R) * i / 11, y = v => T + (H - T - B) * (1 - v / ymax);
+  const line = (a, n) => a.slice(0, n).map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1)).join(' ');
+  const grid = [0, 1, 2, 3, 4].map(i => `<line x1="${L}" x2="${W - R}" y1="${y(nice * i).toFixed(1)}" y2="${y(nice * i).toFixed(1)}" stroke="#E3D6C8" stroke-width="1"/><text x="${L - 8}" y="${(y(nice * i) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#7a6f60">${poShort(nice * i)}</text>`).join('');
+  const xl = PB_MONTHS.map((mn, i) => `<text x="${x(i).toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="#7a6f60">${mn}</text>`).join('');
+  const dots = (a, n, color, name) => a.slice(0, n).map((v, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${i === n - 1 ? 4 : 2.5}" fill="${color}"><title>${name}, ${PB_MONTHS[i]}: Rs. ${poMoney0(v)}</title></circle>`).join('');
+  const area = shown > 0 ? `<path d="${line(com, shown)} L${x(shown - 1).toFixed(1)} ${y(0)} L${x(0)} ${y(0)} Z" fill="#B5532D" opacity=".10"/>` : '';
+  const proj = tr.current && m > 0 && com[m - 1] > 0 ? com[m - 1] / m * 12 : null;
+  const note = hasBud ? (proj != null ? `At the current pace, committed spend reaches about <b>${poShort(proj)}</b> by March, against a yearly budget of <b>${poShort(bud[11])}</b>${proj > bud[11] ? ` (<span style="color:${DR}"><b>${poShort(proj - bud[11])}</b> over</span>)` : ' (within budget)'}.` : '') : 'No budget is set for this selection. Set one on the Budget page to see the budget line.';
+  const chips = [['all', 'All'], ['CAPEX', 'CAPEX'], ['OPEX', 'OPEX']].map(t => `<button class="chip ${type === t[0] ? 'on' : ''}" data-tt="${t[0]}">${t[1]}</button>`).join('');
+  return `<div class="ph" style="margin-bottom:6px"><h3 style="margin:0">Budget vs spend, FY ${esc(tr.fy_label)}</h3><div class="chips" style="margin:0">${chips}</div></div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Running total of budget, committed and actual spend by month">${grid}${xl}${hasBud ? `<path d="${line(bud, 12)}" fill="none" stroke="#111" stroke-width="2" stroke-dasharray="6 4"/>` : ''}${area}<path d="${line(com, shown)}" fill="none" stroke="#B5532D" stroke-width="2.5" stroke-linejoin="round"/><path d="${line(act, shown)}" fill="none" stroke="${DG}" stroke-width="2.5" stroke-linejoin="round"/>${dots(com, shown, '#B5532D', 'Committed')}${dots(act, shown, DG, 'Actual')}</svg>
+    <div class="leg"><span><i style="background:#111"></i> Budget</span><span><i style="background:#B5532D"></i> Committed (PO / WO)</span><span><i style="background:${DG}"></i> Actual (approved bills)</span></div>
+    <p class="mute" style="margin:6px 0 0">Running totals from April. ${note}</p>`;
+}
+function poHealthHtml(bs) {
+  const ps = dProjStats(bs).filter(p => p.budget > 0).map(p => ({ ...p, pct: 100 * p.committed / p.budget })).sort((a, b) => b.pct - a.pct);
+  const nb = dProjStats(bs).filter(p => p.noBudget > 0 && p.budget === 0), nbAmt = dProjStats(bs).reduce((n, p) => n + p.noBudget, 0);
+  const row = p => { const c = p.pct > 100 ? DR : p.pct >= 80 ? DA : DG; return `<div class="bh"><div class="bhn" title="${esc(p.name)}">${esc(p.name)}</div><div class="bht"><div class="bhf" style="width:${Math.min(100, p.pct).toFixed(1)}%;background:${c}"></div></div><div class="bhp" style="color:${c}">${Math.round(p.pct)}%</div><div class="bha">${poShort(p.committed)} of ${poShort(p.budget)}</div></div>`; };
+  return `<div class="card"><div class="ph" style="margin-bottom:6px"><h3 style="margin:0">Budget health by project</h3><div class="pa"><a href="#/po/budget">Open budget</a></div></div>
+    ${ps.length ? `<div style="max-height:340px;overflow:auto">${ps.map(row).join('')}</div><div class="leg"><span><i style="background:${DG}"></i> under 80%</span><span><i style="background:${DA}"></i> 80 to 100%</span><span><i style="background:${DR}"></i> over budget</span></div>` : '<p class="mute">No project has a yearly budget yet. Set budgets on the Budget page.</p>'}
+    ${nbAmt > 0 ? `<p class="mute" style="margin:8px 0 0">${poShort(nbAmt)} is committed on ${nb.length || 'some'} project${nb.length === 1 ? '' : 's'} or orders with no budget.</p>` : ''}</div>`;
+}
+function poAttnHtml(c) {
+  const { ds, ib, rd, r } = c;
+  const it = [['Approvals waiting for me', (ib || []).length, '#/po/inbox', '', DA],
+    ['RFQs past their due date', (rd || []).length, '#/po/rfqs', '', DR, (rd || []).slice(0, 3).map(x => x.rfq_no).join(', ')],
+    ['Indents approved, waiting for RFQ2', dN(ds.order_pending), '#/po/indents', '', ''],
+    ['Orders waiting for approval', dN(ds.order_approval), '#/po/docs', 'submitted', ''],
+    ['Orders approved, to issue', dN(r.awaiting_issue), '#/po/docs', 'approved', ''],
+    ['Drafts not yet submitted', dN(r.drafts), '#/po/docs', 'draft', ''],
+    ['Payment certificates pending', dN(ds.cert_pending), '#/po/invoices', '', ''],
+    ['Payments pending', dN(ds.pay_pending), '#/po/invoices', '', ''],
+    ['Deliveries pending', dN(ds.delivery_pending), '#/po/receipts', '', ''],
+    ['Installations pending', dN(ds.install_pending), '#/po/installs', '', '']].filter(x => x[1] > 0);
+  return `<div class="card"><h3 style="margin-top:0">Needs attention</h3>${it.length ? it.map(x => `<div class="att clk" data-go2="${x[2]}" data-st2="${x[3]}"><span class="atn">${x[1]}</span><span class="atl">${x[0]}${x[5] ? `<small>${esc(x[5])}</small>` : ''}</span></div>`).join('') : '<p class="mute">Nothing needs attention right now.</p>'}</div>`;
 }
