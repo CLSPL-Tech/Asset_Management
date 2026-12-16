@@ -275,12 +275,18 @@ const rfLinkFor = async vid => { const t = await rpc('rfq_link_create', { p_rfq:
 async function rfEmail(vid) {
   const d = RF.d, v = poVend(vid) || {}, pr = poProj(d.project_id) || {};
   if (!v.email) { toast('No email address for ' + (v.name || 'this vendor') + '. Add it in Masters > Vendors.'); return; }
-  const link = d.status === 'open' && rfFormOn() && !d.vq_closed ? await rfLinkFor(vid) : '';
+  // open the Gmail tab straight away (inside the click) so the browser does not block it; fill it in once the link is ready
+  let w = null; try { w = window.open('about:blank', '_blank'); } catch (e) { w = null; }
+  let link = '';
+  try { link = d.status === 'open' && rfFormOn() && !d.vq_closed ? await rfLinkFor(vid) : ''; } catch (e) { if (w) w.close(); throw e; }
   const lines = RF.items.map((it, i) => `${i + 1}. ${it.item_name}${it.description ? ' - ' + it.description : ''} | ${it.unit || '-'} | Qty ${numv(it.qty)}`);
   const body = `Dear ${v.contact || v.name || 'Sir / Madam'},\n\nPlease send your best quotation for the following.\n\nRFQ: ${d.rfq_no}\nProject: ${pr.name || ''}${d.title ? '\nFor: ' + d.title : ''}${d.due_date ? '\nPlease reply by: ' + poDate(d.due_date) : ''}\n\nItems:\n${lines.join('\n')}\n${d.notes ? '\nNotes: ' + d.notes + '\n' : ''}\n${link ? 'Please submit your quotation online using this private link (no login needed):\n' + link + '\n\nOr reply to this email with your rate for each item, GST, delivery time, and payment terms.' : 'Please mention your rate for each item, GST, delivery time, and payment terms.'}\n\nThank you.`;
-  const url = 'mailto:' + encodeURIComponent(v.email).replace(/%40/g, '@') + '?subject=' + encodeURIComponent('Request for quotation ' + d.rfq_no + (pr.name ? ' - ' + pr.name : '')) + '&body=' + encodeURIComponent(body);
-  if (url.length > 1900) toast('The item list is long; the email may be cut off. Check it before sending.');
-  window.location.href = url;
+  const subject = 'Request for quotation ' + d.rfq_no + (pr.name ? ' - ' + pr.name : '');
+  const url = 'https://mail.google.com/mail/?view=cm&fs=1&tf=1&to=' + encodeURIComponent(v.email) + '&su=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+  if (w) { w.location.href = url; return; }
+  // the browser blocked the new tab: show a link and a copy button instead
+  modal({ title: 'Email to ' + esc(v.name || ''), body: `<p class="mute">Your browser blocked the Gmail window. Use the button below, or copy the message and paste it into any mail.</p><p><a class="btn" href="${esc(url)}" target="_blank" rel="noopener">Open Gmail</a></p><label>To</label><input readonly value="${esc(v.email)}"><label>Subject</label><input readonly value="${esc(subject)}"><label>Message</label><textarea id="emtxt" rows="10" readonly>${esc(body)}</textarea><p><button class="btn sec" type="button" id="emcopy">Copy message</button></p>` });
+  const cb = $('#emcopy'); if (cb) cb.onclick = async () => { try { await navigator.clipboard.writeText(body); toast('Message copied'); } catch (e) { const t = $('#emtxt'); if (t) { t.select(); toast('Press Ctrl+C to copy'); } } };
 }
 async function poRfqs() {
   return wfList({ key: 'rfq', title: 'RFQ2 (RFQ and quotes)', hint: 'Ask vendors for rates, compare them side by side and award one vendor. Every approved indent goes through RFQ2 before an order is made.', table: 'po_rfqs', select: '*',

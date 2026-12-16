@@ -30,6 +30,8 @@ async function poFilesBox(entity, id, canAdd) {
 
 /* ---------- RA bill and final certificate ---------- */
 const RA = { lines: [], prep: null };
+// quantity received (approved) and not yet billed on earlier RA bills, never more than the order balance
+const fromRecv = l => { const q = Math.min(numv(l.recv_qty) - numv(l.prev_qty), numv(l.qty_ordered) - numv(l.prev_qty)); return q > 0.0001 ? String(Math.round(q * 10000) / 10000) : ''; };
 async function poInvoiceRA(id) {
   await poLoad();
   const mk = id.startsWith('newra-') ? 'ra' : id.startsWith('newfin-') ? 'final' : null, isNew = !!mk;
@@ -45,13 +47,13 @@ async function poInvoiceRA(id) {
   const base = doc && doc.base_no, isWO = doc && doc.doc_type === 'WO';
   const edit = isNew || (d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId)), reload = () => poInvoiceRA(id).catch(fail);
   const paid = pays.reduce((s, p) => s + numv(p.amount), 0), bal = d ? numv(d.total) - paid : 0;
-  let lines = [], terms = null, raNo = d ? d.ra_no : null;
+  let lines = [], terms = null, raNo = d ? d.ra_no : null, adv = null;
   if (kind === 'ra') {
     if (edit) {
-      const prep = await rpc('ra_prepare', { p_doc: isNew ? docId : d.document_id });
-      terms = prep.terms; raNo = raNo || prep.ra_no; const cur = {};
+      const prep = await rpc('ra_prepare', isNew ? { p_doc: docId } : { p_doc: d.document_id, p_exclude: d.id });
+      adv = prep.adv; terms = prep.terms; raNo = raNo || prep.ra_no; const cur = {};
       if (!isNew) { const r = await sb.from('po_invoice_lines').select('*').eq('invoice_id', d.id); (r.data || []).forEach(x => { cur[x.item_key] = x.this_qty; }); }
-      lines = prep.lines.map(l => ({ ...l, this_qty: cur[l.item_key] != null ? cur[l.item_key] : '' }));
+      lines = prep.lines.map(l => ({ ...l, this_qty: cur[l.item_key] != null ? cur[l.item_key] : (isNew ? fromRecv(l) : '') }));
     } else {
       const r = await sb.from('po_invoice_lines').select('*').eq('invoice_id', d.id).order('line_no'); if (r.error) throw r.error;
       lines = (r.data || []).map(l => ({ ...l }));
@@ -65,27 +67,28 @@ async function poInvoiceRA(id) {
     let gross = 0, gs = 0; RA.lines.forEach(l => { const q = numv(l.this_qty), a = q * numv(l.rate); gross += a; gs += a * numv(l.gst) / 100 * f; });
     const rp = numv(terms && terms.retention_pct), mp = numv(terms && terms.mobil_pct);
     const ret = Math.round(gross * rp) / 100;
-    const mobIn = $('#ramob'), mob = mobIn && mobIn.value !== '' ? numv(mobIn.value) : Math.round(gross * mp) / 100, oth = numv(mval('raoth'));
+    const mobIn = $('#ramob'), dfl = adv ? advPro(adv.advance, adv.recovered, adv.ordered, adv.billed_before, gross + gs) : null, mob = mobIn && mobIn.value !== '' ? numv(mobIn.value) : (dfl != null ? dfl : Math.round(gross * mp) / 100), oth = numv(mval('raoth'));
     return { gross, gs, ret, mob, oth, net: gross + gs - ret - mob - oth };
   };
   const m = x => poMoney(Math.round(x * 100) / 100);
   const lineTable = () => {
     const rows = RA.lines.map((l, i) => {
       const q = numv(l.this_qty), prev = numv(l.prev_qty), cum = prev + q, rate = numv(l.rate);
-      return `<tr data-i="${i}"><td>${esc(l.item_name)}</td><td>${esc(l.unit || '')}</td><td class="num">${poMoney0(l.qty_ordered)}</td><td class="num">${poMoney(rate)}</td>
+      return `<tr data-i="${i}"><td>${esc(l.item_name)}</td><td>${esc(l.unit || '')}</td><td class="num">${poMoney0(l.qty_ordered)}</td><td class="num">${poMoney(rate)}</td>${edit ? `<td class="num">${poMoney0(l.recv_qty)}</td>` : ''}
         <td class="num">${poMoney0(prev)}</td><td class="num">${edit ? `<input class="num" data-f="this_qty" type="number" min="0" step="any" value="${esc(l.this_qty)}" style="width:90px">` : poMoney0(q)}</td>
         <td class="num" data-c="cum">${poMoney0(cum)}</td><td class="num" data-c="bal">${poMoney0(numv(l.qty_ordered) - cum)}</td>
         <td class="num" data-c="pa">${poMoney(prev * rate)}</td><td class="num" data-c="ta">${poMoney(q * rate)}</td><td class="num" data-c="ca">${poMoney(cum * rate)}</td></tr>`;
     }).join('');
-    return `<div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">Ordered</th><th class="num">Rate</th><th class="num">Previous qty</th><th class="num">This bill qty</th><th class="num">Cumulative qty</th><th class="num">Balance qty</th><th class="num">Previous amount</th><th class="num">This bill amount</th><th class="num">Cumulative amount</th></tr></thead><tbody id="ralines">${rows}</tbody></table></div>`;
+    return `<div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">Ordered</th><th class="num">Rate</th>${edit ? '<th class="num">Received</th>' : ''}<th class="num">Previous qty</th><th class="num">This bill qty</th><th class="num">Cumulative qty</th><th class="num">Balance qty</th><th class="num">Previous amount</th><th class="num">This bill amount</th><th class="num">Cumulative amount</th></tr></thead><tbody id="ralines">${rows}</tbody></table></div>`;
   };
   const sumBox = () => {
     if (kind === 'final') return '';
     const c = edit ? calc() : { gross: numv(d.work_amt), gs: numv(d.gst), ret: numv(d.retention_amt), mob: numv(d.mobil_amt), oth: numv(d.other_amt), net: numv(d.total) };
     const rp = numv(terms && terms.retention_pct);
-    return `<div class="trow"><span>Work done this bill</span><b id="rag">${m(c.gross)}</b></div><div class="trow"><span>GST</span><b id="rags">${m(c.gs)}</b></div>
+    const advBox = edit && adv && numv(adv.advance) > 0 ? `<div class="trow"><span>Advance paid on this order</span><b>${m(numv(adv.advance))}</b></div><div class="trow"><span>Recovered on earlier bills</span><b>${m(numv(adv.recovered))}</b></div><div class="trow"><span>Left to recover after this bill</span><b id="raadvleft">${m(numv(adv.advance) - numv(adv.recovered) - c.mob)}</b></div><p class="mute">Leave the recovery box empty to recover the advance pro-rata (the last bill takes what is left), or type the amount.</p><hr>` : '';
+    return `${advBox}<div class="trow"><span>Work done this bill</span><b id="rag">${m(c.gross)}</b></div><div class="trow"><span>GST</span><b id="rags">${m(c.gs)}</b></div>
       <div class="trow"><span>Less retention (${rp}%)</span><b id="rar">${m(c.ret)}</b></div>
-      <div class="trow"><span>Less mobilisation recovery</span>${edit ? `<span><input id="ramob" type="number" min="0" step="any" value="${d ? esc(d.mobil_amt) : ''}" placeholder="auto" style="width:110px"></span>` : `<b>- ${m(c.mob)}</b>`}</div>
+      <div class="trow"><span>Less advance / mobilisation recovered</span>${edit ? `<span><input id="ramob" type="number" min="0" step="any" value="${d ? esc(d.mobil_amt) : ''}" placeholder="auto" style="width:150px"></span>` : `<b>- ${m(c.mob)}</b>`}</div>
       <div class="trow"><span>Less other deduction</span>${edit ? `<span><input id="raoth" type="number" min="0" step="any" value="${d ? esc(d.other_amt) : ''}" style="width:110px"></span>` : `<b>- ${m(c.oth)}</b>`}</div>
       <div class="trow"><span>Reason for other deduction</span>${edit ? `<input id="raon" value="${esc(d ? d.other_note || '' : '')}">` : `<span>${esc(d.other_note || '-')}</span>`}</div>
       <div class="trow grand"><span>Net payable</span><b id="ranet">${m(c.net)}</b></div>`;
@@ -122,7 +125,7 @@ async function poInvoiceRA(id) {
         ${kind === 'final' && !isWO && !isNew && edit ? `<div><label>Taxable amount</label><input id="rtx" type="number" min="0" step="any" value="${esc(d.taxable)}"></div><div><label>GST amount</label><input id="rgs" type="number" min="0" step="any" value="${esc(d.gst)}"></div><div><label>Less deduction</label><input id="raoth" type="number" min="0" step="any" value="${esc(d.other_amt)}"></div><div><label>Reason for deduction</label><input id="raon" value="${esc(d.other_note || '')}"></div>` : ''}
         ${kind === 'final' && isWO && edit ? `<div><label>Less deduction (optional)</label><input id="raoth" type="number" min="0" step="any" value="${d ? esc(d.other_amt) : ''}"></div><div><label>Reason for deduction</label><input id="raon" value="${esc(d ? d.other_note || '' : '')}"></div>` : ''}
         <div class="wide2"><label>Note</label>${edit ? `<textarea id="rnote" rows="2">${esc(d ? d.note || '' : '')}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
-      ${kind === 'ra' ? `<div class="card"><h3 style="margin-top:0">Work done (per item)</h3>${lineTable()}</div><div class="card" id="rasum">${sumBox()}</div>` : certHtml()}
+      ${kind === 'ra' ? `<div class="card"><h3 style="margin-top:0">Work done (per item)</h3>${edit ? '<p class="mute">Quantities are filled from approved receipts that are not yet billed. Change them if this bill covers less.</p><p><button class="btn sec" id="rafill" type="button">Fill again from Receive</button></p>' : ''}${lineTable()}</div><div class="card" id="rasum">${sumBox()}</div>` : certHtml()}
       ${!isNew && pays.length ? `<div class="card"><h3 style="margin-top:0">Payments</h3><div class="tw"><table><thead><tr><th>Date</th><th class="num">Amount</th><th>Reference</th><th>By</th></tr></thead><tbody>${pays.map(p => `<tr><td>${esc(poDate(p.paid_on))}</td><td class="num">${poMoney(p.amount)}</td><td>${esc(p.ref)}</td><td>${esc(p.by_name)}</td></tr>`).join('')}</tbody></table></div><div class="trow grand"><span>Balance</span><b>${poMoney(bal)}</b></div></div>` : ''}
     </div><div>${kind === 'ra' && isWO && poCan('procurement', 'admin') && !isNew ? '' : ''}${kind === 'ra' && terms ? `<div class="card"><h3 style="margin-top:0">Terms</h3><div class="trow"><span>Retention</span><b>${esc(terms.retention_pct)}%</b></div>${terms.mobil_pct != null ? `<div class="trow"><span>Mobilisation recovery</span><b>${esc(terms.mobil_pct)}%</b></div>` : ''}${poCan('procurement', 'admin') ? '<button class="btn sec" id="rterms" style="margin-top:6px">Change for this order</button>' : ''}</div>` : ''}${isNew ? '' : sideBoxes}</div></div>`;
   $('#rcr').onclick = () => go('#/po/invoices');
@@ -133,7 +136,7 @@ async function poInvoiceRA(id) {
       tr.querySelector('[data-c=ta]').textContent = poMoney(q * rate); tr.querySelector('[data-c=ca]').textContent = poMoney(cum * rate);
       tr.querySelector('[data-c=bal]').style.color = cum > numv(l.qty_ordered) + 0.0001 ? '#b3261e' : '';
     });
-    if (kind === 'ra' && edit) { const c = calc(); $('#ranet').textContent = m(c.net); $('#rag').textContent = m(c.gross); $('#rags').textContent = m(c.gs); $('#rar').textContent = '- ' + m(c.ret); const mo = $('#ramob'); if (mo && mo.value === '') mo.placeholder = 'auto ' + m(c.mob); }
+    if (kind === 'ra' && edit) { const c = calc(); $('#ranet').textContent = m(c.net); $('#rag').textContent = m(c.gross); $('#rags').textContent = m(c.gs); $('#rar').textContent = '- ' + m(c.ret); const mo = $('#ramob'); if (mo && mo.value === '') mo.placeholder = 'auto ' + m(c.mob); const al = $('#raadvleft'); if (al && adv) al.textContent = m(numv(adv.advance) - numv(adv.recovered) - c.mob); }
   };
   if (kind === 'ra' && edit) {
     view.oninput = e => { const tr = e.target.closest('#ralines tr[data-i]'); if (tr && e.target.dataset.f) { RA.lines[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; upd(); } else if (['ramob', 'raoth'].includes(e.target.id)) upd(); };
@@ -143,12 +146,13 @@ async function poInvoiceRA(id) {
   const save = async () => {
     const h = { inv_no: mval('rno'), inv_date: mval('rdt'), note: mval('rnote'), other_amt: mval('raoth'), other_note: mval('raon') };
     if (kind === 'ra') {
-      if (mval('ramob') !== '') h.mobil_amt = numv(mval('ramob'));
+      h.mobil_amt = mval('ramob') !== '' ? numv(mval('ramob')) : calc().mob;
       return rpc('invoice_save_ra', { p_id: isNew ? null : d.id, p_doc: docIdNow, p_head: h, p_lines: RA.lines.filter(l => numv(l.this_qty) > 0).map(l => ({ item_key: l.item_key, this_qty: numv(l.this_qty) })) });
     }
     if (!isWO) { h.taxable = numv(mval('rtx')); h.gst = numv(mval('rgs')); }
     return rpc('invoice_save_final', { p_id: isNew ? null : d.id, p_doc: docIdNow, p_head: h });
   };
+  on3('rafill', async () => { RA.lines.forEach(l => { l.this_qty = fromRecv(l); }); document.querySelectorAll('#ralines tr[data-i]').forEach(tr => { const inp = tr.querySelector('[data-f=this_qty]'); if (inp) inp.value = RA.lines[Number(tr.dataset.i)].this_qty; }); upd(); });
   on3('rprint', async () => go('#/po/raprint/' + d.id));
   on3('rsave', async () => { const nid = await save(); toast('Saved'); if (isNew) go('#/po/invoice/' + nid); else reload(); });
   on3('rsub', async () => { await save(); toast(submitMsg(await rpc('invoice_submit', { p_id: d.id }))); reload(); });

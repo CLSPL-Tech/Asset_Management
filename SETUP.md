@@ -216,3 +216,12 @@ Run `poschema29.sql` in the Supabase SQL editor, then upload `quote.html`, `po2.
 - Integration API (read only): off by default. Admin turns it on in PO settings and creates keys there. Call `POST <SUPABASE_URL>/rest/v1/rpc/api_v1` with the anon key in the `apikey` header and `{"p_key", "p_resource", "p_params"}` in the body. Resources: orders, invoices, vendors, projects, rfqs.
 - Dashboard: the small trend line in the KPI card now sits on its own line under the text.
 - Rollback: the commented block at the bottom of `poschema29.sql`, and the previous po2.js, po3.js, index.html from GitHub history. Delete quote.html.
+
+## v30 - bills follow Receive, advance recovery, Gmail email
+Run `poschema30.sql` in the Supabase SQL editor, then upload `po3.js`, `po4.js` and `po5.js`.
+- RFQ Email button now opens a Gmail compose window (vendor, subject, items and private quote link filled in) instead of a desktop mail program. If the browser blocks the new window, a pop-up shows an "Open Gmail" button and "Copy message".
+- RA bill: quantities are pre-filled from approved receipts not yet billed (never more than the order balance), a Received column is shown, and "Fill again from Receive" resets them.
+- Plain bill: taxable and GST are pre-filled from approved receipts not yet billed.
+- Advance recovery: the bill pages show the advance paid, recovered and left. Recovery is pro-rata to the order value when the box is empty and the last bill takes what is left; type an amount to override, or 0 to recover nothing. It cannot be more than the advance left. Plain bills have a new "Advance adjusted" box; the bill total is the net payable.
+- 3-way match box: new lines "Received, not yet billed", "Advance recovered on bills", "Advance still to recover". The warning "Invoiced and advance together are more than the order value" now subtracts the advance already recovered. The last line is renamed "Booked invoices less paid" because it only covers bills already booked.
+- Rollback: run `poschema30_rollback.sql`, and put back the previous po3.js, po4.js and po5.js from GitHub history.

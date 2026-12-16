@@ -46,6 +46,14 @@ async function poInvoices() {
     cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : r.kind === 'ra' ? 'RA bill ' + (r.ra_no || '') : r.kind === 'final' ? 'Final certificate' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'], ['Match', r => r.match_flag ? '<span class="badge po-void" title="3-way match mismatch">Mismatch</span>' : '', '', 1], ['Accounts', r => r.handed_at ? 'Sent' : (['approved', 'part_paid', 'paid'].includes(r.status) ? '<span class="mute">not sent</span>' : '')], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Invoice against which order?', async id => { go('#/po/invoice/new-' + id); }) });
 }
+// advance recovery default: pro-rata to the order value, the last bill takes what is left (same rule as the database)
+function advPro(advance, recovered, ordered, billedBefore, thisVal) {
+  const a = numv(advance), left = a - numv(recovered), t = numv(thisVal), ord = numv(ordered);
+  if (a <= 0) return null;
+  if (left <= 0.004 || t <= 0) return 0;
+  if (ord <= 0 || numv(billedBefore) + t >= ord - 0.5) return Math.round(left * 100) / 100;
+  return Math.round(Math.min(left, a * t / ord) * 100) / 100;
+}
 async function poInvoice(id) {
   await poLoad();
   if (id.startsWith('newra-') || id.startsWith('newfin-')) return poInvoiceRA(id);
@@ -65,9 +73,15 @@ async function poInvoice(id) {
   const paid = pays.reduce((s, p) => s + numv(p.amount), 0), bal = d ? numv(d.total) - paid : 0;
   const matchCard = match ? `<div class="card"><h3 style="margin-top:0">3-way match</h3>
     <div class="trow"><span>Order value (latest version)</span><b>${poMoney(match.ordered)}</b></div><div class="trow"><span>Received (approved, accepted)</span><b>${poMoney(match.received)}</b></div>
-    <div class="trow"><span>Invoiced (bills)</span><b>${poMoney(match.invoiced)}</b></div><div class="trow"><span>Advance booked</span><b>${poMoney(match.advance)}</b></div>
-    <div class="trow"><span>Paid so far</span><b>${poMoney(match.paid)}</b></div><div class="trow grand"><span>Balance to pay</span><b>${poMoney(match.balance_to_pay)}</b></div>
+    <div class="trow"><span>Billed so far (bills and RA bills)</span><b>${poMoney(match.invoiced)}</b></div>
+    <div class="trow"><span>Received, not yet billed</span><b>${poMoney(numv(match.unbilled_taxable) + numv(match.unbilled_gst))}</b></div>
+    <div class="trow"><span>Advance booked</span><b>${poMoney(match.advance)}</b></div><div class="trow"><span>Advance recovered on bills</span><b>${poMoney(match.adv_recovered)}</b></div>
+    <div class="trow"><span>Advance still to recover</span><b>${poMoney(match.adv_left)}</b></div>
+    <div class="trow"><span>Paid so far</span><b>${poMoney(match.paid)}</b></div><div class="trow grand"><span>Booked invoices less paid</span><b>${poMoney(match.balance_to_pay)}</b></div>
+    <p class="mute">The last line covers only bills already booked. Received work that is not yet billed is not in it.</p>
     ${(match.flags || []).map(f => `<p class="err">${esc(f)}</p>`).join('') || '<p class="mute">No mismatch.</p>'}<p class="mute">Tolerance ${esc(match.tolerance_pct)}%.</p></div>` : '';
+  const pre = isNew && match && (numv(match.unbilled_taxable) + numv(match.unbilled_gst)) > 0.004 ? { tx: numv(match.unbilled_taxable).toFixed(2), gs: numv(match.unbilled_gst).toFixed(2) } : null;
+  const advOn = !!match && numv(match.advance) > 0 && (isNew || d.kind !== 'advance') && (edit || numv(d.mobil_amt) > 0);
   const acts = [];
   if (edit) acts.push(`<button class="btn sec" id="isave">Save</button>${isNew ? '' : '<button class="btn" id="isub">Submit for approval</button>'}`);
   if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid', 'paid'].includes(d.status) && !d.handed_at) acts.push('<button class="btn sec" id="ihand">Send to Accounts</button>');
@@ -82,17 +96,34 @@ async function poInvoice(id) {
         <div><label>Kind</label>${edit ? `<select id="ikind"><option value="bill" ${d && d.kind === 'bill' || isNew ? 'selected' : ''}>Bill (against receipt)</option><option value="advance" ${d && d.kind === 'advance' ? 'selected' : ''}>Advance</option>${isNew ? `${doc && doc.doc_type === 'WO' ? '<option value="ra">RA bill (running account)</option>' : ''}<option value="final">Final payment certificate</option>` : ''}</select>` : `<div class="ro">${d.kind === 'advance' ? 'Advance' : 'Bill'}</div>`}</div>
         <div><label>Invoice number</label>${edit ? `<input id="ino" value="${esc(d ? d.inv_no : '')}">` : `<div class="ro">${esc(d.inv_no)}</div>`}</div>
         <div><label>Invoice date</label>${edit ? `<input id="idt" type="date" value="${esc(d ? d.inv_date : new Date().toISOString().slice(0, 10))}">` : `<div class="ro">${esc(poDate(d.inv_date))}</div>`}</div>
-        <div><label>Taxable amount</label>${edit ? `<input id="itx" type="number" min="0" step="any" value="${esc(d ? d.taxable : '')}">` : `<div class="ro">${poMoney(d.taxable)}</div>`}</div>
-        <div><label>GST amount</label>${edit ? `<input id="igs" type="number" min="0" step="any" value="${esc(d ? d.gst : '')}">` : `<div class="ro">${poMoney(d.gst)}</div>`}</div>
+        <div><label>Taxable amount</label>${edit ? `<input id="itx" type="number" min="0" step="any" value="${esc(d ? d.taxable : pre ? pre.tx : '')}">` : `<div class="ro">${poMoney(d.taxable)}</div>`}</div>
+        <div><label>GST amount</label>${edit ? `<input id="igs" type="number" min="0" step="any" value="${esc(d ? d.gst : pre ? pre.gs : '')}">` : `<div class="ro">${poMoney(d.gst)}</div>`}</div>
+        ${advOn ? `<div id="iadvw"><label>Advance adjusted (deducted from this bill)</label>${edit ? `<input id="imob" type="number" min="0" step="any" value="${d && numv(d.mobil_amt) ? esc(d.mobil_amt) : ''}" placeholder="auto">` : `<div class="ro">${poMoney(d.mobil_amt)}</div>`}</div>` : ''}
         <div class="wide2"><label>Note</label>${edit ? `<textarea id="inote" rows="2">${esc(d ? d.note : '')}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div>
-        ${isNew ? '' : `<div class="trow grand"><span>Invoice total</span><b>${poMoney(d.total)}</b></div>`}</div>
+        ${pre ? '<p class="mute">The amounts are filled from approved receipts that are not yet billed. Change them to match the supplier bill.</p>' : ''}
+        ${advOn && edit ? `<p class="mute">Advance paid on this order: ${poMoney(match.advance)}. Still to recover: ${poMoney(match.adv_left)}. Leave the box empty to recover it pro-rata (the last bill takes what is left), or type the amount. Type 0 to recover nothing on this bill.</p>` : ''}
+        <div class="trow grand"><span>Net payable</span><b id="inet">${d ? poMoney(d.total) : poMoney(pre ? numv(pre.tx) + numv(pre.gs) : 0)}</b></div></div>
       ${isNew ? '' : `<div class="card"><h3 style="margin-top:0">Payments</h3>${pays.length ? `<div class="tw"><table><thead><tr><th>Date</th><th class="num">Amount</th><th>Reference</th><th>By</th></tr></thead><tbody>${pays.map(p => `<tr><td>${esc(poDate(p.paid_on))}</td><td class="num">${poMoney(p.amount)}</td><td>${esc(p.ref)}</td><td>${esc(p.by_name)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No payment yet.</p>'}
         <div class="trow grand"><span>Balance</span><b>${poMoney(bal)}</b></div></div>`}
     </div><div>${matchCard}${isNew ? '' : sideBoxes}</div></div>`;
   $('#icr').onclick = () => go('#/po/invoices');
-  if (isNew && $('#ikind')) $('#ikind').onchange = e => { if (e.target.value === 'ra') go('#/po/invoice/newra-' + docId); else if (e.target.value === 'final') go('#/po/invoice/newfin-' + docId); };
+  // advance adjusted on this bill: typed value, or the pro-rata default when the box is empty (not for an advance)
+  const mobNow = () => {
+    const mi = $('#imob'); if (!mi || !match || (edit && mval('ikind') === 'advance')) return 0;
+    const dflt = advPro(match.advance, match.adv_recovered, match.ordered, match.invoiced, numv(mval('itx')) + numv(mval('igs')));
+    return mi.value !== '' ? numv(mi.value) : (dflt || 0);
+  };
+  const updNet = () => {
+    if (!edit) return;
+    const tx = numv(mval('itx')), gs = numv(mval('igs')), mi = $('#imob'), isAdv = mval('ikind') === 'advance';
+    if (mi) { const dflt = advPro(match.advance, match.adv_recovered, match.ordered, match.invoiced, tx + gs); mi.placeholder = 'auto ' + (dflt || 0).toFixed(2); const w = $('#iadvw'); if (w) w.style.display = isAdv ? 'none' : ''; }
+    const n = $('#inet'); if (n) n.textContent = poMoney(tx + gs - mobNow());
+  };
+  ['itx', 'igs', 'imob'].forEach(x => { const el = $('#' + x); if (el) el.oninput = updNet; });
+  updNet();
+  if (isNew && $('#ikind')) $('#ikind').onchange = e => { if (e.target.value === 'ra') go('#/po/invoice/newra-' + docId); else if (e.target.value === 'final') go('#/po/invoice/newfin-' + docId); else updNet(); };
   on3('ihand', async () => modal({ title: 'Send to Accounts', save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea><p class="mute">This records the handover date and who sent it. It does not move any money.</p>', onSave: async () => { await rpc('invoice_handover', { p_id: d.id, p_note: mval('hnote') || null }); toast('Sent to Accounts'); reload(); } }));
-  const head = () => ({ kind: mval('ikind'), inv_no: mval('ino'), inv_date: mval('idt'), taxable: numv(mval('itx')), gst: numv(mval('igs')), note: mval('inote') });
+  const head = () => ({ kind: mval('ikind'), inv_no: mval('ino'), inv_date: mval('idt'), taxable: numv(mval('itx')), gst: numv(mval('igs')), note: mval('inote'), mobil_amt: mobNow() });
   on3('isave', async () => { const nid = await rpc('invoice_save', { p_id: isNew ? null : d.id, p_doc: isNew ? docId : d.document_id, p_head: head() }); toast('Saved'); if (isNew) go('#/po/invoice/' + nid); else reload(); });
   on3('isub', async () => { await rpc('invoice_save', { p_id: d.id, p_doc: d.document_id, p_head: head() }); toast(submitMsg(await rpc('invoice_submit', { p_id: d.id }))); reload(); });
   on3('ipay', async () => modal({ title: 'Record payment', body: `<p class="mute">Balance: ${poMoney(bal)}</p><label>Amount</label><input id="pam" type="number" min="0" step="any" value="${bal > 0 ? bal.toFixed(2) : ''}"><label>Date</label><input id="pdt" type="date" value="${new Date().toISOString().slice(0, 10)}"><label>Reference (UTR / cheque no)</label><input id="pref">`, save: 'Record',
