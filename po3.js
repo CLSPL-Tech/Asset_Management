@@ -269,12 +269,15 @@ async function poRfqPrint(id) {
 /* ---------- Source: RFQ, quotes, comparison, award ---------- */
 const RF = { d: null, items: [], vendors: [], quotes: [], inv: [] };
 /* Email a vendor: opens the user's own email app with the RFQ filled in. Nothing is sent by the app. */
-const rfEmBtn = v => RF.d && RF.d.status !== 'cancelled' ? ` <a data-em="${v}" style="cursor:pointer;text-decoration:underline;font-size:12px" title="Open an email to this vendor">Email</a>` : '';
-function rfEmail(vid) {
+const rfEmBtn = v => RF.d && RF.d.status !== 'cancelled' ? ` <a data-em="${v}" style="cursor:pointer;text-decoration:underline;font-size:12px" title="Open an email to this vendor">Email</a>${RF.d.status === 'open' && rfFormOn() && !RF.d.vq_closed ? ` <a data-ln="${v}" style="cursor:pointer;text-decoration:underline;font-size:12px" title="Copy this vendor's private quote link">Copy link</a>` : ''}` : '';
+const rfFormOn = () => PO.settings.vendor_form !== 'off';
+const rfLinkFor = async vid => { const t = await rpc('rfq_link_create', { p_rfq: RF.d.id, p_vendor: vid }); return location.origin + location.pathname.replace(/[^/]*$/, '') + 'quote.html?t=' + t; };
+async function rfEmail(vid) {
   const d = RF.d, v = poVend(vid) || {}, pr = poProj(d.project_id) || {};
   if (!v.email) { toast('No email address for ' + (v.name || 'this vendor') + '. Add it in Masters > Vendors.'); return; }
+  const link = d.status === 'open' && rfFormOn() && !d.vq_closed ? await rfLinkFor(vid) : '';
   const lines = RF.items.map((it, i) => `${i + 1}. ${it.item_name}${it.description ? ' - ' + it.description : ''} | ${it.unit || '-'} | Qty ${numv(it.qty)}`);
-  const body = `Dear ${v.contact || v.name || 'Sir / Madam'},\n\nPlease send your best quotation for the following.\n\nRFQ: ${d.rfq_no}\nProject: ${pr.name || ''}${d.title ? '\nFor: ' + d.title : ''}${d.due_date ? '\nPlease reply by: ' + poDate(d.due_date) : ''}\n\nItems:\n${lines.join('\n')}\n${d.notes ? '\nNotes: ' + d.notes + '\n' : ''}\nPlease mention your rate for each item, GST, delivery time, and payment terms.\n\nThank you.`;
+  const body = `Dear ${v.contact || v.name || 'Sir / Madam'},\n\nPlease send your best quotation for the following.\n\nRFQ: ${d.rfq_no}\nProject: ${pr.name || ''}${d.title ? '\nFor: ' + d.title : ''}${d.due_date ? '\nPlease reply by: ' + poDate(d.due_date) : ''}\n\nItems:\n${lines.join('\n')}\n${d.notes ? '\nNotes: ' + d.notes + '\n' : ''}\n${link ? 'Please submit your quotation online using this private link (no login needed):\n' + link + '\n\nOr reply to this email with your rate for each item, GST, delivery time, and payment terms.' : 'Please mention your rate for each item, GST, delivery time, and payment terms.'}\n\nThank you.`;
   const url = 'mailto:' + encodeURIComponent(v.email).replace(/%40/g, '@') + '?subject=' + encodeURIComponent('Request for quotation ' + d.rfq_no + (pr.name ? ' - ' + pr.name : '')) + '&body=' + encodeURIComponent(body);
   if (url.length > 1900) toast('The item list is long; the email may be cut off. Check it before sending.');
   window.location.href = url;
@@ -298,12 +301,15 @@ async function poRfq(id) {
   const [a, b, c, e] = await Promise.all([sb.from('po_rfqs').select('*').eq('id', id).maybeSingle(), sb.from('po_rfq_items').select('*').eq('rfq_id', id).order('line_no'),
     sb.from('po_rfq_vendors').select('*').eq('rfq_id', id), sb.from('po_quotes').select('*').eq('rfq_id', id)]);
   [a, b, c, e].forEach(r => { if (r.error) throw r.error; });
+  const vqr = await sb.from('po_vendor_quotes').select('*').eq('rfq_id', id).order('version');
+  RF.vq = vqr.error ? [] : (vqr.data || []);
   const d = a.data; if (!d) { view.innerHTML = '<div class="card">RFQ not found.</div>'; return; }
   RF.d = d; RF.items = (b.data || []).map(x => ({ ...x })); RF.vendors = (c.data || []).map(x => x.vendor_id); RF.vinfo = Object.fromEntries((c.data || []).map(x => [x.vendor_id, x])); RF.quotes = e.data || [];
   const proc = poCan('procurement', 'admin'), draft = d.status === 'draft' && proc, reload = () => poRfq(id).catch(fail);
   const acts = [];
   if (draft) acts.push('<button class="btn sec" id="rfsave">Save</button><button class="btn" id="rfopen">Open for quotes</button>');
   if (d.status === 'open' && proc) acts.push('<button class="btn" id="rfq-save">Save quotes</button>');
+  if (d.status === 'open' && proc && rfFormOn()) acts.push(`<button class="btn sec" id="rfvqx">${d.vq_closed ? 'Reopen vendor form' : 'Close vendor form'}</button>`);
   if (['draft', 'open'].includes(d.status) && proc) acts.push('<button class="btn sec" id="rfcan">Cancel RFQ</button>');
   if (d.status === 'awarded' && proc) acts.push('<button class="btn" id="rfpo">Create PO / WO</button>');
   if (d.status !== 'draft') acts.push('<button class="btn sec" id="rfprint">Comparison chart (print)</button>');
@@ -313,6 +319,9 @@ async function poRfq(id) {
   const eff = x => x.negotiated_rate != null ? numv(x.negotiated_rate) : numv(x.rate);
   const total = vid => RF.items.reduce((s, it) => { const x = q(vid, it.id); return s + (x ? numv(it.qty) * eff(x) : 0); }, 0);
   const complete = vid => RF.items.every(it => q(vid, it.id));
+  const vqLast = v => RF.vq.filter(x => x.vendor_id === v).slice(-1)[0];
+  const vqRow = () => !(RF.vq.length || (d.status === 'open' && rfFormOn())) ? '' : `<tr class="vinfo"><td colspan="2" class="num"><small>Online quote from vendor</small></td>${RF.vendors.map(v => { const x = vqLast(v);
+    return `<td>${x ? `<small>Version ${x.version}, ${esc(fmtWhen(x.submitted_at))} ${x.accepted_at ? '(taken in)' : '<b>new</b>'}</small><br><button class="btn sec sm" data-vq="${v}">${x.accepted_at || d.status !== 'open' ? 'View' : 'Review'}</button>` : '<small class="mute">-</small>'}</td>`; }).join('')}</tr>`;
   const compare = () => {
     if (!RF.vendors.length || !RF.items.length) return '<p class="mute">Add items and invite vendors first.</p>';
     const canEnter = d.status === 'open' && proc;
@@ -324,7 +333,7 @@ async function poRfq(id) {
       ${RF.items.map(it => { const lo = low(it); return `<tr><td><b>${esc(it.item_name)}</b>${it.description ? `<br><small>${esc(it.description)}</small>` : ''}<br><small class="mute">${[it.item_code, it.hsn ? 'HSN ' + it.hsn : '', 'Unit ' + (it.unit || '-'), 'GST ' + numv(it.gst) + '%'].filter(Boolean).map(esc).join(' | ')}</small></td><td class="num">${esc(numv(it.qty))}</td>${RF.vendors.map(v => { const x = q(v, it.id);
         return `<td class="num ${x && lo !== null && eff(x) === lo && RF.vendors.length > 1 ? 'low' : ''}">${canEnter ? `<input class="qin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x ? esc(x.rate) : ''}" placeholder="quoted rate"><input class="nin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x && x.negotiated_rate != null ? esc(x.negotiated_rate) : ''}" placeholder="negotiated" title="Negotiated or recommended rate (leave empty if none)">` : x ? poMoney(x.rate) + (x.negotiated_rate != null ? `<br><small>negotiated <b>${poMoney(x.negotiated_rate)}</b></small>` : '') : '-'}</td>`; }).join('')}</tr>`; }).join('')}
       <tr class="tot"><td colspan="2" class="num"><b>Total (before GST), at the negotiated rate where there is one</b></td>${RF.vendors.map(v => `<td class="num ${complete(v) && totals.length > 1 && total(v) === lowTot ? 'low' : ''}"><b>${complete(v) ? poMoney(total(v)) : '<span class="mute">incomplete</span>'}</b>${d.status === 'open' && proc && complete(v) ? `<br><button class="btn sm" data-award="${v}">Recommend this vendor</button>` : ''}</td>`).join('')}</tr>
-      ${infoRow('Quote date', 'quote_date', 'date')}${infoRow('Contact person and phone', 'contact')}${infoRow('Quote reference', 'quote_ref')}${infoRow('Payment terms', 'payment_terms')}
+      ${vqRow()}${infoRow('Quote date', 'quote_date', 'date')}${infoRow('Contact person and phone', 'contact')}${infoRow('Quote reference', 'quote_ref')}${infoRow('Payment terms', 'payment_terms')}
       </tbody></table></div>
       <p class="mute">The lowest effective rate in each row and the lowest complete total are shaded. Enter the quoted rate, and the negotiated rate if it changed. At least 3 vendors should quote every item; with fewer you must give a reason. The recommended vendor needs a quote date.</p>
       ${d.exception_reason ? `<p class="flagnote"><b>Fewer than 3 quotes:</b> ${esc(d.exception_reason)}</p>` : ''}${d.recommend_note ? `<p class="mute"><b>Recommendation note:</b> ${esc(d.recommend_note)}</p>` : ''}`;
@@ -345,7 +354,11 @@ async function poRfq(id) {
       : `<div class="card"><h3 style="margin-top:0">Quotes and comparison</h3>${compare()}</div>`}
     </div><div>${sideBoxes}</div></div>`;
   $('#rcr').onclick = () => go('#/po/rfqs');
-  $('#rfven').addEventListener('click', ev => { const b = ev.target.closest('[data-em]'); if (b) rfEmail(b.dataset.em); });
+  $('#rfven').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-em]'); if (b) { rfEmail(b.dataset.em).catch(fail); return; }
+    const l = ev.target.closest('[data-ln]');
+    if (l) rfLinkFor(l.dataset.ln).then(async u => { try { await navigator.clipboard.writeText(u); toast('Link copied'); } catch (e) { modal({ title: 'Vendor quote link', body: `<p class="mute">Select the link and copy it.</p><input readonly value="${esc(u)}" onfocus="this.select()">` }); } }).catch(fail);
+  });
   if (draft) {
     const fresh = () => { $('#rfit').innerHTML = rfDraftRows(); };
     const venBox = () => { $('#rfven').innerHTML = RF.vendors.map(v => `<span class="chip on">${esc(vName(v))} <b data-rv="${v}" style="cursor:pointer">&times;</b>${rfEmBtn(v)}</span>`).join('') || '<span class="mute">None yet.</span>'; };
@@ -364,6 +377,16 @@ async function poRfq(id) {
     info: Object.fromEntries([...document.querySelectorAll(`.vin[data-v="${v}"]`)].map(x => [x.dataset.f, x.value])) }));
   const saveAll = async () => { for (const g of gather()) { await rpc('rfq_save_quotes', { p_rfq: d.id, p_vendor: g.v, p_quotes: g.quotes }); await rpc('rfq_save_vendor_info', { p_rfq: d.id, p_vendor: g.v, p_info: g.info }); } };
   on3('rfq-save', async () => { await saveAll(); toast('Quotes saved'); reload(); });
+  on3('rfvqx', async () => { await rpc('rfq_vq_close', { p_rfq: d.id, p_closed: !d.vq_closed }); toast(d.vq_closed ? 'Vendor quote form reopened' : 'Vendor quote form closed'); reload(); });
+  view.querySelectorAll('[data-vq]').forEach(b => { b.onclick = () => {
+    const x = vqLast(b.dataset.vq); if (!x) return; const can = d.status === 'open' && proc && !x.accepted_at;
+    const lines = x.lines || [], tot = lines.reduce((t, l) => { const it = RF.items.find(i => i.id === l.item_id); return t + (it ? numv(it.qty) * numv(l.rate) : 0); }, 0);
+    modal({ title: vName(b.dataset.vq) + ' - online quote, version ' + x.version, wide: true, save: 'Use these rates', onSave: can ? async () => { await rpc('rfq_vq_accept', { p_rfq: d.id, p_vendor: b.dataset.vq }); toast('Rates taken into the comparison'); } : null, after: reload,
+      body: `<p class="mute">Sent ${esc(fmtWhen(x.submitted_at))}${x.accepted_at ? '. Already taken into the comparison.' : '.'}${can ? ' Using these rates replaces the rates now entered for this vendor, and clears any negotiated rate.' : ''}</p>
+        <div class="tw"><table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Days</th><th>Note</th></tr></thead><tbody>${RF.items.map(it => { const l = lines.find(z => z.item_id === it.id); return `<tr><td>${esc(it.item_name)}</td><td class="num">${esc(numv(it.qty))}</td><td class="num">${l ? poMoney(l.rate) : '-'}</td><td class="num">${l && l.lead_days != null ? esc(l.lead_days) : ''}</td><td>${l ? esc(l.note) : ''}</td></tr>`; }).join('')}
+        <tr><td colspan="2" class="num"><b>Total before GST</b></td><td class="num"><b>${poMoney(tot)}</b></td><td colspan="2"></td></tr></tbody></table></div>
+        <p class="mute">${[x.quote_date ? 'Quote date ' + poDate(x.quote_date) : '', x.contact ? 'Contact ' + x.contact : '', x.quote_ref ? 'Ref ' + x.quote_ref : '', x.payment_terms ? 'Payment ' + x.payment_terms : '', x.validity_days != null ? 'Valid ' + x.validity_days + ' days' : '', x.remarks ? 'Remarks: ' + x.remarks : ''].filter(Boolean).map(esc).join(' | ')}</p>` });
+  }; });
   on3('rfprint', async () => go('#/po/rfqprint/' + d.id));
   view.querySelectorAll('[data-award]').forEach(b => { b.onclick = async () => { try {
     await saveAll();

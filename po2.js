@@ -274,7 +274,16 @@ function poSettingsMaster(box) {
     ${can_ ? '<button class="btn" id="dsave">Save</button>' : ''}</div>
     <div class="card" style="max-width:560px"><h3 style="margin-top:0">Budget control</h3><p class="mute">What happens when a PO / WO would take a project over its yearly CAPEX or OPEX budget. Orders for projects with no budget are never stopped.</p>
     <select id="bc1" ${can_ ? '' : 'disabled'}>${[['warn', 'Warn, and let the user go on'], ['block', 'Block submitting'], ['ignore', 'Do not check']].map(o => `<option value="${o[0]}" ${(s.budget_control || 'warn') === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>
-    ${can_ ? '<button class="btn" id="bcsave">Save</button>' : ''}</div>`;
+    ${can_ ? '<button class="btn" id="bcsave">Save</button>' : ''}</div>
+    <div class="card" style="max-width:560px"><h3 style="margin-top:0">Vendor quote form</h3><p class="mute">Lets invited vendors enter their quotation on a private web page, opened from a link in the RFQ2 email. Each link works for one vendor and one RFQ only. It stops working when the RFQ is no longer open, past its due date, or when you close the form on the RFQ.</p>
+    <select id="vf1" ${can_ ? '' : 'disabled'}><option value="on" ${s.vendor_form !== 'off' ? 'selected' : ''}>On</option><option value="off" ${s.vendor_form === 'off' ? 'selected' : ''}>Off: vendor links stop working</option></select>
+    ${can_ ? '<button class="btn" id="vfsave">Save</button>' : ''}</div>
+    <div class="card" style="max-width:760px" id="apicard"></div>`;
+  const vfs = $('#vfsave'); if (vfs) vfs.onclick = async () => {
+    const { error } = await sb.from('po_settings').upsert([{ key: 'vendor_form', value: mval('vf1') }]); if (error) return fail(error);
+    await poLoad(true); toast('Saved');
+  };
+  poApiCard($('#apicard'), can_);
   const bcs = $('#bcsave'); if (bcs) bcs.onclick = async () => {
     const { error } = await sb.from('po_settings').upsert([{ key: 'budget_control', value: mval('bc1') }]); if (error) return fail(error);
     await poLoad(true); toast('Saved');
@@ -442,7 +451,7 @@ const dCum = a => { let s = 0; return a.map(v => (s += v)); };
 function dSpark(vals, color) {
   const max = Math.max(1, ...vals), w = 90, h = 34;
   const pts = vals.map((v, i) => (w * i / (vals.length - 1)).toFixed(1) + ',' + (h - 3 - (h - 6) * v / max).toFixed(1)).join(' ');
-  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+  return `<svg class="spark" width="${w}" height="${h}" preserveAspectRatio="none" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 }
 function dProjStats(bs) {                       // per project, full-year budget against committed (CAPEX and OPEX rows only)
   const m = {};
@@ -515,4 +524,27 @@ function poAttnHtml(c) {
     ['Deliveries pending', dN(ds.delivery_pending), '#/po/receipts', '', ''],
     ['Installations pending', dN(ds.install_pending), '#/po/installs', '', '']].filter(x => x[1] > 0);
   return `<div class="card"><h3 style="margin-top:0">Needs attention</h3>${it.length ? it.map(x => `<div class="att clk" data-go2="${x[2]}" data-st2="${x[3]}"><span class="atn">${x[1]}</span><span class="atl">${x[0]}${x[5] ? `<small>${esc(x[5])}</small>` : ''}</span></div>`).join('') : '<p class="mute">Nothing needs attention right now.</p>'}</div>`;
+}
+
+
+/* Integration API: switch, keys and how to call it (read only) */
+async function poApiCard(box, can_) {
+  const on = PO.settings.api_enabled === 'on', U = (window.APP_CONFIG || {}).SUPABASE_URL || '', AK = (window.APP_CONFIG || {}).SUPABASE_ANON_KEY || '';
+  let keys = [], newKey = '';
+  if (can_) { const r = await sb.from('po_api_keys').select('id,name,key_prefix,active,created_at,last_used_at,revoked_at,created_by_name').order('created_at', { ascending: false }); keys = r.error ? [] : (r.data || []); }
+  const when = d => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'never';
+  box.innerHTML = `<h3 style="margin-top:0">Integration API (read only)</h3><p class="mute">Lets another system (for example Cribb or an accounts tool) read orders, invoices, vendors, projects and RFQs. Every caller needs its own key. It cannot change any data.</p>
+    <select id="ap1" ${can_ ? '' : 'disabled'}><option value="off" ${on ? '' : 'selected'}>Off</option><option value="on" ${on ? 'selected' : ''}>On</option></select>${can_ ? ' <button class="btn" id="apsave">Save</button>' : ''}
+    ${can_ ? `<h4>Keys</h4><div class="tw"><table><thead><tr><th>Name</th><th>Key starts with</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr></thead><tbody>${keys.map(k => `<tr><td>${esc(k.name)}</td><td><code>${esc(k.key_prefix)}...</code></td><td>${esc(when(k.created_at))}</td><td>${esc(when(k.last_used_at))}</td><td>${k.active ? 'Active' : 'Revoked'}</td><td>${k.active ? `<button class="btn sec sm" data-rev="${k.id}">Revoke</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mute">No keys yet.</td></tr>'}</tbody></table></div><p><button class="btn" id="apnew">New key</button></p>` : ''}
+    <h4>How to call it</h4><p class="mute">Send a POST request. The key goes in <code>p_key</code>. Resources: orders, invoices, vendors, projects, rfqs. Optional filters in <code>p_params</code>: limit (up to 1000), offset, status, from and to (dates), project_id, and latest_only (orders; default true).</p>
+    <pre style="white-space:pre-wrap;word-break:break-all;background:#f4eee4;padding:10px;border-radius:8px;font-size:12px">POST ${esc(U)}/rest/v1/rpc/api_v1
+apikey: ${esc(AK)}
+Content-Type: application/json
+
+{"p_key": "YOUR_KEY", "p_resource": "orders", "p_params": {"limit": 100, "from": "2026-04-01"}}</pre>`;
+  const sv = $('#apsave'); if (sv) sv.onclick = async () => { const { error } = await sb.from('po_settings').upsert([{ key: 'api_enabled', value: mval('ap1') }]); if (error) return fail(error); await poLoad(true); toast('Saved'); };
+  const nw = $('#apnew'); if (nw) nw.onclick = () => modal({ title: 'New API key', save: 'Create key', body: '<label>Name (who or what will use it)</label><input id="akn" placeholder="Cribb">',
+    onSave: async () => { newKey = await rpc('api_key_create', { p_name: mval('akn') }); },
+    after: () => { modal({ title: 'Copy your key now', body: `<p class="err" style="display:block">This is the only time the key is shown. Store it safely.</p><input readonly value="${esc(newKey)}" onfocus="this.select()">` }); poApiCard(box, can_); } });
+  box.querySelectorAll('[data-rev]').forEach(b => { b.onclick = async () => { try { if (!(await confirmBox('Revoke this key? Anything using it stops working straight away.', 'Revoke'))) return; await rpc('api_key_revoke', { p_id: b.dataset.rev }); toast('Key revoked'); poApiCard(box, can_); } catch (e) { fail(e); } }; });
 }

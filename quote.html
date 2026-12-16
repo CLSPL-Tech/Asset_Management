@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Submit your quotation</title>
+<script src="config.js"></script>
+<style>
+  :root { --bg:#FAF5EE; --ink:#1B1B1B; --mute:#6B6B6B; --line:#E8DCCB; --acc:#B4532E; --card:#fff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { background:#111; color:#fff; padding:14px 20px; border-bottom:3px solid var(--acc); letter-spacing:.1em; font-size:13px; }
+  main { max-width:980px; margin:0 auto; padding:18px 14px 60px; }
+  h1 { font-family:Georgia, serif; font-size:24px; margin:6px 0 2px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:14px 0; }
+  .mute { color:var(--mute); font-size:13.5px; }
+  .kv { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px 16px; }
+  label { display:block; font-size:12.5px; color:var(--mute); margin:0 0 3px; }
+  input, textarea { width:100%; font:inherit; padding:8px 9px; border:1px solid #cfc3b0; border-radius:7px; background:#fff; color:var(--ink); }
+  input:focus, textarea:focus { outline:2px solid var(--acc); outline-offset:0; border-color:var(--acc); }
+  .tw { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; min-width:720px; }
+  th, td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; vertical-align:top; font-size:14px; }
+  th { font-size:12px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; white-space:nowrap; }
+  td.n, th.n { text-align:right; white-space:nowrap; }
+  td input { padding:6px 7px; }
+  .rate { width:110px; text-align:right; } .days { width:80px; text-align:right; } .note { min-width:130px; }
+  .tot td { font-weight:600; border-bottom:0; }
+  button { font:inherit; background:var(--acc); color:#fff; border:0; border-radius:8px; padding:11px 22px; cursor:pointer; font-weight:600; }
+  button[disabled] { opacity:.6; cursor:default; }
+  .err { background:#fdecec; color:#8a1f1f; border:1px solid #f3c2c2; padding:9px 12px; border-radius:8px; margin:12px 0; }
+  .ok { background:#eaf5ec; color:#1f5e2c; border:1px solid #bfe0c5; padding:12px 14px; border-radius:8px; margin:12px 0; }
+  .center { text-align:center; padding:40px 10px; }
+  small { color:var(--mute); }
+</style>
+</head>
+<body>
+<header>CURATED LIVING SOLUTIONS &nbsp;|&nbsp; REQUEST FOR QUOTATION</header>
+<main id="app"><p class="mute">Loading...</p></main>
+<script>
+(function () {
+  var C = window.APP_CONFIG || {}, app = document.getElementById('app');
+  var token = new URLSearchParams(location.search).get('t') || '', D = null;
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var num = function (v) { var n = parseFloat(v); return isFinite(n) ? n : 0; };
+  var money = function (v) { return (Math.round(v * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  var dmy = function (s) { if (!s) return ''; var p = String(s).slice(0, 10).split('-'); return p.length === 3 ? p[2] + '-' + p[1] + '-' + p[0] : s; };
+
+  function call(fn, body) {
+    return fetch(C.SUPABASE_URL + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { 'apikey': C.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) { throw new Error((j && j.message) || 'Something went wrong. Please try again.'); } return j; }); });
+  }
+  function message(title, text) { app.innerHTML = '<div class="card center"><h1>' + esc(title) + '</h1><p class="mute">' + esc(text) + '</p></div>'; }
+
+  function render(justSent) {
+    var last = D.last, lines = {};
+    if (last && last.lines) last.lines.forEach(function (l) { lines[l.item_id] = l; });
+    var today = new Date().toLocaleDateString('en-CA');
+    var rows = D.items.map(function (it, i) {
+      var l = lines[it.id] || {};
+      return '<tr data-id="' + esc(it.id) + '"><td>' + (i + 1) + '</td><td><b>' + esc(it.item_name) + '</b>' + (it.description ? '<br><small>' + esc(it.description) + '</small>' : '') + (it.hsn ? '<br><small>HSN ' + esc(it.hsn) + '</small>' : '') + '</td>' +
+        '<td>' + esc(it.unit) + '</td><td class="n">' + esc(num(it.qty)) + '</td><td class="n">' + esc(num(it.gst)) + '</td>' +
+        '<td><input class="rate" type="number" min="0" step="any" inputmode="decimal" data-f="rate" value="' + esc(l.rate != null ? l.rate : '') + '" aria-label="Rate for ' + esc(it.item_name) + '"></td>' +
+        '<td class="n amt">0.00</td>' +
+        '<td><input class="days" type="number" min="0" step="1" inputmode="numeric" data-f="lead_days" value="' + esc(l.lead_days != null ? l.lead_days : '') + '" aria-label="Delivery days"></td>' +
+        '<td><input class="note" data-f="note" maxlength="500" value="' + esc(l.note || '') + '" aria-label="Note"></td></tr>';
+    }).join('');
+    app.innerHTML =
+      (justSent ? '<div class="ok" id="sent"><b>Thank you. Your quotation (version ' + justSent + ') has been received.</b><br>You can change it below and send it again until the request closes.</div>' : '') +
+      '<p class="mute" style="margin:0">' + esc(D.company) + '</p><h1>' + esc(D.rfq_no) + (D.title ? ' - ' + esc(D.title) : '') + '</h1>' +
+      '<p class="mute" style="margin:0">Quotation for <b>' + esc(D.vendor) + '</b>' + (D.project ? ' | Project: ' + esc(D.project) : '') + (D.due_date ? ' | Please reply by <b>' + esc(dmy(D.due_date)) + '</b>' : '') + '</p>' +
+      (D.notes ? '<div class="card"><b>Notes from us</b><br>' + esc(D.notes).replace(/\n/g, '<br>') + '</div>' : '') +
+      (last && !justSent ? '<div class="ok">You sent version ' + esc(last.version) + ' on ' + esc(dmy(String(last.submitted_at).slice(0, 10))) + '. It is filled in below. Change it and send again if you need to.</div>' : '') +
+      '<div class="card"><div class="kv">' +
+        '<div><label>Quotation date</label><input id="qd" type="date" value="' + esc((last && last.quote_date) || today) + '"></div>' +
+        '<div><label>Contact person and phone</label><input id="qc" maxlength="200" value="' + esc((last && last.contact) || '') + '"></div>' +
+        '<div><label>Your quotation reference</label><input id="qr" maxlength="100" value="' + esc((last && last.quote_ref) || '') + '"></div>' +
+        '<div><label>Payment terms</label><input id="qp" maxlength="300" value="' + esc((last && last.payment_terms) || '') + '"></div>' +
+        '<div><label>Rates valid for (days)</label><input id="qv" type="number" min="0" max="3650" step="1" value="' + esc((last && last.validity_days) != null ? last.validity_days : '') + '"></div>' +
+      '</div></div>' +
+      '<div class="card"><p class="mute" style="margin-top:0">Enter your rate per unit, <b>before GST</b>, for each item you can supply. Leave an item blank if you cannot quote it.</p><div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Unit</th><th class="n">Qty</th><th class="n">GST %</th><th>Your rate</th><th class="n">Amount</th><th>Delivery (days)</th><th>Note</th></tr></thead><tbody id="rows">' + rows + '</tbody>' +
+        '<tfoot><tr class="tot"><td colspan="6" class="n">Total before GST</td><td class="n" id="t1">0.00</td><td colspan="2"></td></tr><tr class="tot"><td colspan="6" class="n">Total including GST</td><td class="n" id="t2">0.00</td><td colspan="2"></td></tr></tfoot></table></div></div>' +
+      '<div class="card"><label>Remarks (optional)</label><textarea id="qm" rows="3" maxlength="1000">' + esc((last && last.remarks) || '') + '</textarea></div>' +
+      '<div id="msg"></div><button id="send">' + (last ? 'Send updated quotation' : 'Send quotation') + '</button>';
+    document.getElementById('rows').addEventListener('input', totals);
+    document.getElementById('send').addEventListener('click', send);
+    totals();
+    if (justSent) window.scrollTo(0, 0);
+  }
+
+  function totals() {
+    var t1 = 0, t2 = 0;
+    D.items.forEach(function (it) {
+      var tr = document.querySelector('tr[data-id="' + it.id + '"]'); if (!tr) return;
+      var r = num(tr.querySelector('[data-f=rate]').value), a = num(it.qty) * r;
+      tr.querySelector('.amt').textContent = money(a); t1 += a; t2 += a * (1 + num(it.gst) / 100);
+    });
+    document.getElementById('t1').textContent = money(t1); document.getElementById('t2').textContent = money(t2);
+  }
+
+  function send() {
+    var btn = document.getElementById('send'), msg = document.getElementById('msg'), lines = [], bad = '';
+    D.items.forEach(function (it) {
+      var tr = document.querySelector('tr[data-id="' + it.id + '"]'), r = tr.querySelector('[data-f=rate]').value.trim();
+      if (r !== '') { if (!(num(r) > 0)) bad = 'Rates must be more than 0.'; lines.push({ item_id: it.id, rate: r, lead_days: tr.querySelector('[data-f=lead_days]').value.trim(), note: tr.querySelector('[data-f=note]').value.trim() }); }
+    });
+    msg.innerHTML = '';
+    if (bad) { msg.innerHTML = '<div class="err">' + esc(bad) + '</div>'; return; }
+    if (!lines.length) { msg.innerHTML = '<div class="err">Enter a rate for at least one item.</div>'; return; }
+    var info = { quote_date: val('qd'), contact: val('qc'), quote_ref: val('qr'), payment_terms: val('qp'), validity_days: val('qv'), remarks: val('qm') };
+    btn.disabled = true; btn.textContent = 'Sending...';
+    call('vq_submit', { p_token: token, p_info: info, p_lines: lines }).then(function (r) {
+      return call('vq_get', { p_token: token }).then(function (d) { D = d; render(r.version); });
+    }).catch(function (e) { btn.disabled = false; btn.textContent = 'Send quotation'; msg.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
+  }
+  function val(id) { return document.getElementById(id).value; }
+
+  if (!token) { message('Quotation link needed', 'Please open the link we emailed you.'); return; }
+  call('vq_get', { p_token: token }).then(function (d) {
+    D = d;
+    if (!d.known) { message('Link not valid', d.reason); return; }
+    if (!d.ok) { message(d.rfq_no || 'Request for quotation', d.reason); return; }
+    document.title = 'Quotation ' + d.rfq_no;
+    render(0);
+  }).catch(function () { message('Could not load', 'Please check your internet connection and try again.'); });
+})();
+</script>
+</body>
+</html>

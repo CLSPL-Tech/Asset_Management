@@ -209,3 +209,10 @@ Run `poschema28.sql` in the Supabase SQL editor, then upload `po2.js`, `po3.js`,
 - Dashboard: headline summary, five KPI cards, budget vs spend running-total chart (All / CAPEX / OPEX) with a year-end pace note, budget health by project (green under 80%, amber 80 to 100%, red over), and a Needs attention list. Financial year selector added. Older charts sit under "Spend analysis".
 - Discard page heading has no number; the "Latest version only" checkbox lines up with its label.
 - Rollback: previous po2.js, po3.js, po4.js, index.html, and the commented block at the bottom of `poschema28.sql`.
+
+## v29 - vendor quote form, integration API, theme A card fix
+Run `poschema29.sql` in the Supabase SQL editor, then upload `quote.html`, `po2.js`, `po3.js` and `index.html`.
+- Vendor quote form: when an RFQ is open, the Email button and a new "Copy link" button give each invited vendor a private link (`quote.html?t=...`). The vendor needs no login. Their quote shows in the comparison as "Online quote from vendor"; procurement clicks Review, then "Use these rates" to take it into the comparison. The form stops when the RFQ is not open, is past its due date, or is closed with "Close vendor form". Switch it off for everyone in Masters, PO settings.
+- Integration API (read only): off by default. Admin turns it on in PO settings and creates keys there. Call `POST <SUPABASE_URL>/rest/v1/rpc/api_v1` with the anon key in the `apikey` header and `{"p_key", "p_resource", "p_params"}` in the body. Resources: orders, invoices, vendors, projects, rfqs.
+- Dashboard: the small trend line in the KPI card now sits on its own line under the text.
+- Rollback: the commented block at the bottom of `poschema29.sql`, and the previous po2.js, po3.js, index.html from GitHub history. Delete quote.html.
