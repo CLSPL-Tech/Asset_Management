@@ -2,13 +2,14 @@
 /* Left sidebar of the PO module: [key, label, roles allowed or null for all, group] */
 const PO_SIDE = r => {
   const g = [
-    ['Overview', [['po/dash', 'Dashboard'], ['po/budget', 'Budget'], ['po/inbox', 'My approvals']]],
+    ['Overview', [['po/dash', 'Dashboard'], ...(poCan('admin') ? [['po/check', 'Data check']] : []), ['po/inbox', 'My approvals']]],
+    ['Budget', [['po/budget', 'Budget']]],
     ['Procure to Pay', [['po/indents', 'Indent'], ['po/rfqs', 'RFQ2'], ['po/docs', 'Procure (PO / WO)'], ['po/receipts', 'Receive'], ['po/invoices', 'Pay']]],
     ['Asset and Stock', [['po/installs', 'Add asset/stock'], ['po/stock', 'Inventory'], ['po/mtos', 'Transfer'], ['po/discards', 'Discard']]],
   ];
   return g;
 };
-const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', raprint: 'invoices', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'invoices', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards', budget: 'budget' };
+const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', raprint: 'invoices', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'invoices', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards', budget: 'budget', check: 'check' };
 async function poRoute(a) {
   if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
   const [p, x, y] = a, proc = poCan('procurement', 'admin');
@@ -168,13 +169,14 @@ async function poDash() {
     const ds = await rpc('po_dash_status', { p_project: PDASH.proj || null });
     const fyP = { p_fy: PDASH.fy, p_project: PDASH.proj || null }, safe = async (p, d) => { try { return await p; } catch (e) { return d; } };
     const today = new Date().toLocaleDateString('en-CA');
-    const [bs, tr, ib, rd] = await Promise.all([safe(rpc('po_budget_summary', fyP), null), safe(rpc('po_budget_trend', fyP), null), safe(rpc('po_inbox', { p_mode: 'todo' }), []),
-      safe(sb.from('po_rfqs').select('id,rfq_no,title,due_date,status').in('status', ['draft', 'open']).lt('due_date', today).order('due_date').then(x => x.data || []), [])]);
+    const [bs, tr, ib, rd, dc] = await Promise.all([safe(rpc('po_budget_summary', fyP), null), safe(rpc('po_budget_trend', fyP), null), safe(rpc('po_inbox', { p_mode: 'todo' }), []),
+      safe(sb.from('po_rfqs').select('id,rfq_no,title,due_date,status').in('status', ['draft', 'open']).lt('due_date', today).order('due_date').then(x => x.data || []), []),
+      poCan('admin') ? safe(rpc('po_data_check'), null) : null]);
     PDASH.tr = tr;
     const ex = await rpc('po_dash_expense', { p_from: PDASH.from || null, p_to: PDASH.to || null, p_vendor: PDASH.vend || null, p_project: PDASH.proj || null });
     const tiles = [['quotation', 'Quotation', '#/po/rfqs'], ['order_pending', 'Order pending', '#/po/indents'], ['order_approval', 'Order approval pending', '#/po/docs', 'submitted'], ['cert_pending', 'Payment certificate pending', '#/po/invoices'],
       ['pay_pending', 'Payment pending', '#/po/invoices'], ['delivery_pending', 'Delivery pending', '#/po/receipts'], ['install_pending', 'Installation pending', '#/po/installs']];
-    const ctx = { bs, tr, ds, ib, rd, r };
+    const ctx = { bs, tr, ds, ib, rd, r, dc };
     const cx = [['CAPEX', Number(ds.capex), '#B5532D'], ['OPEX', Number(ds.opex), '#111111'], ...(Number(ds.other_exp) ? [['Not set', Number(ds.other_exp), '#9a8f7d']] : [])];
     if (!$('#dres')) return;   // you moved to another page before this finished loading
     $('#dres').innerHTML = `${poBannerHtml(ctx)}${poKpiHtml(ctx)}<div class="dgrid"><div><div class="card" id="dtrend">${poTrendHtml(tr, PDASH.tt)}</div>${poHealthHtml(bs)}</div><div>${poAttnHtml(ctx)}</div></div>${poBudgetCard(bs)}<h3 class="sec">Spend analysis</h3>
@@ -272,6 +274,7 @@ function poVendorSlices(tv, total) {
   if (rest > 0.5) top.push(['Others', rest, '#B8B2A7']);
   return top;
 }
+const APPSET_SECS = [['sig', 'Signatories'], ['drive', 'Documents and Drive'], ['budget', 'Budget control'], ['vendor', 'Vendor quote form'], ['email', 'Email and app address'], ['api', 'API access']];
 function poSettingsMaster(box) {
   const s = PO.settings, can_ = poCan('admin');
   box.innerHTML = `<div class="setlay"><div class="setmenu" id="setmenu"></div><div class="setcards"><h2 style="margin-top:0">App settings</h2><div class="card" data-sec="sig" style="max-width:560px"><h3 style="margin-top:0">Default signatories</h3><p class="mute">Filled in on every new document. You can still change them on a draft.</p>
@@ -288,8 +291,8 @@ function poSettingsMaster(box) {
     ${can_ ? '<button class="btn" id="vfsave">Save</button>' : ''}</div>
     <div class="card" data-sec="email" style="max-width:760px" id="emailcard"></div>
     <div class="card" data-sec="api" style="max-width:760px" id="apicard"></div></div></div>`;
-  const SECS = [['sig', 'Signatories'], ['drive', 'Documents and Drive'], ['budget', 'Budget control'], ['vendor', 'Vendor quote form'], ['email', 'Email and app address'], ['api', 'API access']];
-  const showSec = k => { PMT.sec = k; box.querySelectorAll('[data-sec]').forEach(c => { c.style.display = c.dataset.sec === k ? '' : 'none'; }); $('#setmenu').innerHTML = SECS.map(x => `<button class="${x[0] === k ? 'on' : ''}" data-sk="${x[0]}">${x[1]}</button>`).join(''); };
+  const SECS = APPSET_SECS;
+  const showSec = k => { PMT.sec = k; if (typeof setMenuSync === 'function') setMenuSync(); box.querySelectorAll('[data-sec]').forEach(c => { c.style.display = c.dataset.sec === k ? '' : 'none'; }); $('#setmenu').innerHTML = SECS.map(x => `<button class="${x[0] === k ? 'on' : ''}" data-sk="${x[0]}">${x[1]}</button>`).join(''); };
   $('#setmenu').onclick = e => { const b = e.target.closest('[data-sk]'); if (b) showSec(b.dataset.sk); };
   showSec(SECS.some(x => x[0] === PMT.sec) ? PMT.sec : 'sig');
   const vfs = $('#vfsave'); if (vfs) vfs.onclick = async () => {
@@ -526,8 +529,9 @@ function poHealthHtml(bs) {
     ${nbAmt > 0 ? `<p class="mute" style="margin:8px 0 0">${poShort(nbAmt)} is committed on ${nb.length || 'some'} project${nb.length === 1 ? '' : 's'} or orders with no budget.</p>` : ''}</div>`;
 }
 function poAttnHtml(c) {
-  const { ds, ib, rd, r } = c;
+  const { ds, ib, rd, r, dc } = c, dcn = (dc || []).filter(x => x.count > 0).length;
   const it = [['Approvals waiting for me', (ib || []).length, '#/po/inbox', '', DA],
+    ['Data checks that need attention', dcn, '#/po/check', '', DR, dcn ? 'Open Data check to see which records' : ''],
     ['RFQs past their due date', (rd || []).length, '#/po/rfqs', '', DR, (rd || []).slice(0, 3).map(x => x.rfq_no).join(', ')],
     ['Indents approved, waiting for RFQ2', dN(ds.order_pending), '#/po/indents', '', ''],
     ['Orders waiting for approval', dN(ds.order_approval), '#/po/docs', 'submitted', ''],

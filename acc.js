@@ -95,13 +95,15 @@ function accProjectsEdit(u, onDone) {
 const accProjText = ids => !ids ? 'All projects' : ids.length === 1 ? (poProjName(ids[0]) || '1 project') : ids.length + ' projects';
 
 /* ---------- Roles page ---------- */
+/* Users and roles are one Settings item: a switch at the top moves between the two lists */
+const usrSeg = on => (S.mods.po && poCan('admin') ? `<div class="seg segl" style="margin:0 0 10px"><a class="${on === 'users' ? 'on' : ''}" href="#/users">Users</a><a class="${on === 'roles' ? 'on' : ''}" href="#/roles">Roles</a></div>` : '');
 async function viewRoles() {
   await poLoad();
   const { data: roles, error } = await sb.from('acc_roles').select('*').order('builtin', { ascending: false }).order('name'); if (error) throw error;
   const { data: us } = await sb.rpc('acc_users'); const cnt = {}; (us || []).forEach(u => { if (u.acc_role) cnt[u.acc_role] = (cnt[u.acc_role] || 0) + 1; });
   const reload = () => viewRoles().catch(fail);
   const mark = p => ACC_MODS.map(([k, t]) => { const x = p[k] || {}; const f = a => x[a] === 2 ? 'All' : x[a] === 1 ? 'Own' : '-'; return `<tr><td>${esc(t)}</td>${ACC_ACTS.map(([a]) => `<td class="num">${f(a)}</td>`).join('')}</tr>`; }).join('');
-  view.innerHTML = `<div class="card">${pageHead('Roles', addBtn('rnew', '+ New role'))}
+  view.innerHTML = `${usrSeg('roles')}<div class="card">${pageHead('Roles', addBtn('rnew', '+ New role'))}
     <p class="mute" style="margin-top:0">A role says what a person can see and do in each part of the app. Give every person one role on the Users page. Approvals stay in Approval settings.</p>
     <div class="tw"><table><thead><tr><th>Role</th><th>Type</th><th>People</th><th></th></tr></thead><tbody>
     ${roles.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${r.builtin ? 'Ready-made' : 'Custom'}</td><td class="num">${cnt[r.name] || 0}</td>
@@ -159,7 +161,7 @@ async function viewUsers() {
   };
   const me = u => u.id === S.profile.id;
   const roleSel = (u, id) => `<select ${id ? 'id="' + id + '"' : `data-ur="${u.id}"`} ${u && me(u) ? 'disabled' : ''}><option value="">No access</option>${(roles || []).filter(r => roleOk(r) || (u && u.acc_role === r.name)).map(r => `<option value="${esc(r.name)}" ${u && u.acc_role === r.name ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`;
-  view.innerHTML = `<div class="card">${pageHead('Users', addBtn('uadd', '+ Add user') + (admin ? '<button class="btn red" id="pclr">Remove demo documents</button>' : ''))}
+  view.innerHTML = `${usrSeg('users')}<div class="card">${pageHead('Users', addBtn('uadd', '+ Add user') + (admin ? '<button class="btn red" id="pclr">Remove demo documents</button>' : ''))}
     <p class="mute" style="margin-top:0">One role and one project limit for each person. You create the login here and tell the person their email and temporary password. There is no sign-up on the login page. ${admin ? 'Edit what each role can do on the Roles page.' : ''}</p>
     <div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Projects</th>${admin ? '<th>Default project</th>' : ''}<th>Access</th><th>Last sign-in</th><th></th></tr></thead><tbody>
     ${data.map(u => `<tr class="${u.blocked ? 'off' : ''}"><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td>

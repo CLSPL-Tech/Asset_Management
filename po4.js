@@ -169,9 +169,9 @@ async function poInvoice(id) {
 const IS = { d: null, lines: [] };
 async function poInstalls() {
   const canA = canEdit(), canS = poCan('procurement', 'admin');
-  return wfList({ key: 'install', title: 'Add asset/stock', hint: 'Where an asset or stock item enters the inventory. Install received items from an approved order into a room or the store, or add an asset or stock directly when there is no PO (opening stock, gifts, old assets).', table: 'po_installs',
-    head: (canA ? '<button class="btn sec" id="addas">+ Add asset (no PO)</button>' : '') + (canS ? '<button class="btn sec" id="addst">+ Add stock (no PO)</button>' : ''),
-    onInit: () => { if ($('#addas')) $('#addas').onclick = () => go('#/form'); if ($('#addst')) $('#addst').onclick = () => stockSetDialog('', '', () => go('#/po/stock')); },
+  return wfList({ key: 'install', title: 'Add asset/stock', hint: 'Where an asset or stock item enters the inventory. Install received items from an approved order into a room or the store, or add an asset or stock directly when there is no PO (opening stock, gifts, old assets), or import many from Excel.', table: 'po_installs',
+    head: (canA || canS ? '<button class="btn sec" id="addimp">Import from Excel</button>' : '') + (canA ? '<button class="btn sec" id="addas">+ Add asset (no PO)</button>' : '') + (canS ? '<button class="btn sec" id="addst">+ Add stock (no PO)</button>' : ''),
+    onInit: () => { if ($('#addimp')) $('#addimp').onclick = () => go('#/import'); if ($('#addas')) $('#addas').onclick = () => go('#/form'); if ($('#addst')) $('#addst').onclick = () => stockSetDialog('', '', () => go('#/po/stock')); },
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/install/', newBtn: poCan('procurement', 'admin') ? '+ Install received items' : '', empty: 'No installs yet.',
     cols: [['Number', r => `<b>${esc(r.install_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Project', r => propName(r.property_id)], ['Where', r => r.to_store ? 'Store' : (S.allRooms.find(x => x.id === r.room_id) || {}).name || '-'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Install items from which order?', async id => { go('#/po/install/' + await rpc('install_create', { p_doc: id })); }) });
@@ -311,11 +311,21 @@ async function poCompanies() {
 }
 
 /* ---------- Data check and sign-ins ---------- */
+const DC = { f: 'bad' };
+const DC_GO = [[/no items|snapshot|without a vendor|amendment/i, '#/po/docs', 'Open orders'], [/vendor/i, '#/po/masters/vendors', 'Open vendors'], [/project/i, '#/po/masters/projects', 'Open projects'], [/items with/i, '#/po/masters/items', 'Open items'], [/approvals waiting/i, '#/po/inbox', 'Open approvals']];
 async function poDataCheck() {
-  const rows = await rpc('po_data_check');
-  const bad = rows.filter(r => r.count > 0).length;
-  view.innerHTML = `${pageHead('Data check')}<p class="mute">Read-only checks on the procurement data. ${bad ? `${bad} need attention.` : 'Everything looks clean.'}</p>
-    <div class="tw"><table><thead><tr><th>Check</th><th class="num">Found</th><th>Examples</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.check)}</td><td class="num">${r.count > 0 ? `<b class="err">${r.count}</b>` : '0'}</td><td>${esc(r.detail || '')}</td></tr>`).join('')}</tbody></table></div>`;
+  const rows = (await rpc('po_data_check')).map(r => ({ ...r, n: Number(r.count) || 0 })).sort((a, b) => b.n - a.n);
+  const bad = rows.filter(r => r.n > 0), ok = rows.filter(r => r.n === 0), tot = bad.reduce((t, r) => t + r.n, 0);
+  const col = n => n >= 10 ? '#e11d48' : n > 0 ? '#f59e0b' : '#16a34a', show = DC.f === 'all' ? rows : DC.f === 'ok' ? ok : bad;
+  const card = r => { const ex = String(r.detail || '').split(', ').filter(Boolean), g = DC_GO.find(x => x[0].test(r.check));
+    return `<div class="dccard" style="border-top-color:${col(r.n)}"><div class="dcn" style="color:${col(r.n)}">${r.n}</div><div class="dct">${esc(r.check)}</div>
+      ${ex.length ? `<div class="dcx">${ex.slice(0, 6).map(x => `<span>${esc(x)}</span>`).join('')}${r.n > 6 ? `<span>+ ${r.n - 6} more</span>` : ''}</div>` : `<div class="mute">${r.n ? '' : 'Nothing to fix.'}</div>`}
+      ${g && r.n ? `<div class="dcg"><a class="btn sec sm" href="${g[1]}">${g[2]}</a></div>` : ''}</div>`; };
+  view.innerHTML = `${pageHead('Data check', '')}<p class="mute">Read-only checks on the procurement data. Nothing here changes any record. Fix the items on each card where they are kept, then open this page again.</p>
+    <div class="stats"><div class="stat" style="border-left-color:#7c3aed"><b>${rows.length}</b><span>Checks run</span></div><div class="stat" style="border-left-color:${bad.length ? '#e11d48' : '#16a34a'}"><b>${bad.length}</b><span>Need attention</span></div><div class="stat" style="border-left-color:#16a34a"><b>${ok.length}</b><span>Clean</span></div><div class="stat" style="border-left-color:#f59e0b"><b>${tot}</b><span>Records to look at</span></div></div>
+    <div class="filters">${[['bad', 'Need attention ' + bad.length], ['ok', 'Clean ' + ok.length], ['all', 'All ' + rows.length]].map(x => `<button class="chip ${DC.f === x[0] ? 'on' : ''}" data-f="${x[0]}">${x[1]}</button>`).join('')}</div>
+    ${show.length ? `<div class="dcgrid">${show.map(card).join('')}</div>` : `<div class="card"><p>${DC.f === 'bad' ? 'Everything looks clean. Nothing needs attention.' : 'No checks in this view.'}</p></div>`}`;
+  view.querySelectorAll('[data-f]').forEach(b => { b.onclick = () => { DC.f = b.dataset.f; poDataCheck().catch(fail); }; });
 }
 
 /* ---------- vendor onboarding ---------- */

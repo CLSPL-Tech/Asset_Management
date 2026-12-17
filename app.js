@@ -202,8 +202,7 @@ const setItems = () => {
   const po = !!(S.mods && S.mods.po), pr = po && poCan('procurement', 'admin'), pa = po && poCan('admin'), ae = !!(S.mods && S.mods.asset) && canEdit(), ap = !!(S.mods && S.mods.asset) && can('procurement');
   return [
     { k: 'flow', t: 'Approval settings', h: '#/po/flow', ok: pa }, { k: 'masters', t: 'Masters', h: mastersHref(), ok: pr || ae },
-    { k: 'users', t: 'Users', h: '#/users', ok: pa || ap }, { k: 'roles', t: 'Roles', h: '#/roles', ok: pa }, { k: 'terms', t: 'Terms', h: '#/po/masters/terms', ok: pr }, { k: 'appset', t: 'App settings', h: '#/po/masters/settings', ok: pr }, { k: 'check', t: 'Data check', h: '#/po/check', ok: pa },
-    { k: 'import', t: 'Import', h: '#/import', ok: ae }].filter(x => x.ok);
+    { k: 'users', t: 'Users and roles', h: '#/users', ok: pa || ap }, { k: 'terms', t: 'Terms', h: '#/po/masters/terms', ok: pr }, { k: 'appset', t: 'App settings', h: '#/po/masters/settings', ok: pr }].filter(x => x.ok);
 };
 /* Masters: one tab strip, top-down (organisation, places, assets, procurement). 'a' = asset side, 'p' = PO side */
 const MASTER_TABS = [['structure', 'Structure', 'a', '#/structure'], ['company', 'Company', 'c', '#/masters/company'],
@@ -215,19 +214,39 @@ const mastersTabs = () => {
   return MASTER_TABS.filter(t => t[2] === 'p' ? p : t[2] === 'a' ? a : (p || a)).map(t => t[2] === 'x' ? [t[0], t[1], t[2], p ? '#/po/masters/items' : '#/assets'] : t[2] === 'c' ? [t[0], t[1], t[2], p ? '#/po/companies' : '#/masters/company'] : t);
 };
 const mastersHref = () => { const t = mastersTabs()[0]; return t ? t[3] : '#/settings/home'; };
-const mastersStrip = (active, sub) => `<div class="tabs2 mstrip">${mastersTabs().map(t => `<a class="chip ${t[0] === active ? 'on' : ''}" href="${t[3]}">${t[1]}</a>`).join('')}</div>` +
-  (active === 'items' && S.mods.po && poCan('procurement', 'admin') && S.mods.asset ? `<div class="seg segl" style="margin:0 0 10px"><a class="${sub === 'items' ? 'on' : ''}" href="#/po/masters/items">Items</a><a class="${sub === 'assets' ? 'on' : ''}" href="#/assets">Assets</a></div>` : '');
+const mastersStrip = (active, sub) => (active === 'items' && S.mods.po && poCan('procurement', 'admin') && S.mods.asset ? `<div class="seg segl" style="margin:0 0 10px"><a class="${sub === 'items' ? 'on' : ''}" href="#/po/masters/items">Items</a><a class="${sub === 'assets' ? 'on' : ''}" href="#/assets">Assets</a></div>` : '');
 const reportItems = () => [...(S.mods.po ? [{ k: 'proc', t: 'Procurement', h: '#/po/reports', g: 1 }] : []), ...(S.mods.asset ? [{ k: 'asset', t: 'Audit report', h: '#/report', g: 2 }, { k: 'areports', t: 'Asset alerts and reports', h: '#/areports', g: 2 }] : [])];
 function openItem(it) { go(it.h); }
+/* Settings: one left menu for every section (same look as App settings) */
+const SET_ACT = [['flow', /^#\/po\/flow/], ['users', /^#\/(users|roles)/], ['terms', /^#\/po\/masters\/terms/], ['appset', /^#\/po\/masters\/settings/], ['structure', /^#\/structure/], ['company', /^#\/(masters\/company|po\/companies)/],
+  ['projects', /^#\/po\/masters\/projects/], ['floors', /^#\/masters\/floors/], ['rtypes', /^#\/masters\/rtypes/], ['rooms', /^#\/masters\/rooms/], ['cats', /^#\/masters\/cats/], ['items', /^#\/(po\/masters\/items|assets|properties)/], ['vendors', /^#\/po\/(masters\/vendors|vendors|vendor)/]];
+const setActiveKey = () => { const h = location.hash || ''; const m = SET_ACT.find(x => x[1].test(h)); return m ? m[0] : ''; };
+function setMenu() {
+  const bar = $('#subbar'); if (!bar) return;
+  document.body.classList.add('setmode');
+  const act = setActiveKey(), sec = (typeof PMT !== 'undefined' && PMT.sec) || 'sig';
+  bar.innerHTML = '<nav class="setnav"><b class="sntitle">Settings</b>' + setItems().map(it => {
+    if (it.k === 'masters') return '<div class="sngrp">Masters</div>' + mastersTabs().map(t => `<a class="sni sub ${act === t[0] ? 'on' : ''}" href="${t[3]}">${esc(t[1])}</a>`).join('');
+    return `<a class="sni ${act === it.k ? 'on' : ''}" href="${it.h}">${esc(it.t)}</a>` + (it.k === 'appset' && act === 'appset' && typeof APPSET_SECS !== 'undefined' ? APPSET_SECS.map(x => `<a class="sni sub ${sec === x[0] ? 'on' : ''}" href="#/po/masters/settings" data-sec="${x[0]}">${esc(x[1])}</a>`).join('') : '');
+  }).join('') + '</nav>';
+  bar.onclick = e => {
+    const b = e.target.closest('[data-sec]'); if (!b) return; e.preventDefault();
+    PMT.sec = b.dataset.sec; const inner = document.querySelector('#setmenu [data-sk="' + b.dataset.sec + '"]');
+    if (inner && (location.hash || '').startsWith('#/po/masters/settings')) inner.click(); else go('#/po/masters/settings');
+  };
+}
+function setMenuSync() { const bar = $('#subbar'); if (bar && bar.querySelector('.setnav') && setActiveKey() === 'appset') setMenu(); }
 function subBar(title, items, active) {
   const bar = $('#subbar'); if (!bar) return;
+  if (title === 'Settings') return setMenu();
+  document.body.classList.remove('setmode');
   if (items.length < 2) { bar.innerHTML = ''; return; }
   let h = '', lg = null;
   items.forEach(it => { if (lg !== null && it.g !== lg) h += '<span class="sbsep"></span>'; lg = it.g; h += `<button class="chip ${it.k === active ? 'on' : ''}" data-sk="${it.k}">${esc(it.t)}</button>`; });
   bar.innerHTML = `<div class="sbar2"><b>${esc(title)}</b>${h}</div>`;
   bar.onclick = e => { const b = e.target.closest('[data-sk]'); const it = b && items.find(x => x.k === b.dataset.sk); if (it) openItem(it); };
 }
-const SET_PO_KEYS = ['flow', 'masters', 'vendors', 'vendor', 'companies', 'check'];
+const SET_PO_KEYS = ['flow', 'masters', 'vendors', 'vendor', 'companies'];
 function setNav() {
   if (S.navMod === 'shell') return; S.navMod = 'shell';
   $('#modname').textContent = S.mods.po ? 'Procurement' : 'Asset Manager';
@@ -244,8 +263,8 @@ function setNav() {
     const ag = groups.find(g => g[0] === 'Asset and Stock'), ORD = ['summary', 'po/stock', 'po/installs', 'print', 'audit', 'po/mtos', 'po/discards'], key = h => ((h.match(/data-v="([^"]+)"/) || [])[1]) || '';
     if (ag) { const at = k => { const i = ORD.indexOf(k); return i < 0 ? 99 : i; }; ag[1] = ag[1].map((h, i) => [h, i]).sort((x, y) => at(key(x[0])) - at(key(y[0])) || x[1] - y[1]).map(x => x[0]); ag[2] = key(ag[1][0]) || ag[2]; }
   }
-  const mg = []; if (perm('reports', 'v') > 0 || S.mods.asset) mg.push(link('reports', 'Reports', false)); if (setItems().length) mg.push('<a href="#/settings/home" data-v="settings">Settings</a>');
-  if (mg.length) groups.push(['Manage', mg, mg.length === 1 && !perm('reports', 'v') && !S.mods.asset ? 'settings/home' : 'reports']);
+  if (perm('reports', 'v') > 0 || S.mods.asset) groups.push(['Reports', [link('reports', 'Reports', false)], 'reports']);
+  if (setItems().length) groups.push(['Settings', ['<a href="#/settings/home" data-v="settings">Settings</a>'], 'settings/home']);
   $('#hgroups').innerHTML = groups.map((g, i) => `<a class="tg" data-g="${i}" href="#/${g[2]}">${esc(g[0])}</a>`).join('');
   $('#side').innerHTML = '<div class="tn2">' + groups.map((g, i) => `<div class="tp" data-g="${i}">${g[1].join('')}</div>`).join('') + '</div>';
   if (S.mods.po) poSideCounts();
@@ -254,6 +273,7 @@ function setNav() {
 function syncTop() {
   const on = document.querySelector('#side .tp a.on'); const g = on ? on.closest('.tp').dataset.g : (document.querySelector('#side .tp.act') || {dataset: {}}).dataset.g || '0';
   document.querySelectorAll('#hgroups .tg, #side .tp').forEach(e => e.classList.toggle('act', e.dataset.g === g));
+  const ap = document.querySelector('#side .tp.act'); document.body.classList.toggle('nosub', !!ap && ap.querySelectorAll('a').length < 2);   // a group with one page needs no second row
 }
 async function poSideCounts() {
   const c = await poHomeCounts(); if (!c || c.err) return;
@@ -271,13 +291,13 @@ async function route() {
   const parts = (location.hash || '').split('/');
   if (!parts[1] || parts[1] === 'home') return go(landing());
   setNav();
-  $('#subbar').innerHTML = '';
+  $('#subbar').innerHTML = ''; document.body.classList.remove('setmode');
   const hi = k => { document.querySelectorAll('#side .tp a').forEach(b => b.classList.toggle('on', b.dataset.v === k)); syncTop(); };
   if (parts[1] === 'reports') return go(S.mods.po ? '#/po/reports' : '#/report');
   if (parts[1] === 'settings' && parts[2] === 'home') { const it = setItems()[0]; if (!it) return go(landing()); return go(it.h); }
   if (parts[1] === 'roles') {
-    if (!setItems().some(x => x.k === 'roles')) return go(landing());
-    hi('settings'); subBar('Settings', setItems(), 'roles');
+    if (!(S.mods.po && poCan('admin'))) return go(landing());
+    hi('settings'); subBar('Settings', setItems(), 'users');
     try { await viewRoles(); } catch (e) { fail(e); }
     return;
   }
@@ -301,9 +321,9 @@ async function route() {
   const v = parts[1], arg = parts[2];
   if ((v === 'masters' || v === 'structure') && S.lastV !== v) TS.settings = mkTS();   // the structure tree always starts collapsed
   S.lastV = v;
-  const inSet = ['settings', 'masters', 'structure', 'assets', 'asset', 'form', 'import', 'properties'].includes(v) && canEdit();
-  hi(inSet ? 'settings' : v === 'report' || v === 'areports' ? 'reports' : v === 'auditroom' ? (S.mods.po ? 'audit' : 'audit') : v);
-  if (inSet) subBar('Settings', setItems(), v === 'import' ? 'import' : 'masters'); else if (v === 'report') subBar('Reports', reportItems(), 'asset'); else if (v === 'areports') subBar('Reports', reportItems(), 'areports');
+  const inSet = ['settings', 'masters', 'structure', 'assets', 'properties'].includes(v) && canEdit(), poK = k => S.mods.po ? k : 'summary';
+  hi(inSet ? 'settings' : v === 'asset' ? poK('po/stock') : v === 'form' || v === 'import' ? poK('po/installs') : v === 'report' || v === 'areports' ? 'reports' : v === 'auditroom' ? 'audit' : v);
+  if (inSet) subBar('Settings', setItems(), 'masters'); else if (v === 'report') subBar('Reports', reportItems(), 'asset'); else if (v === 'areports') subBar('Reports', reportItems(), 'areports');
   try {
     if (v === 'summary') await viewSummary();
     else if (v === 'assets') await viewAssets();
@@ -1246,9 +1266,51 @@ function templateCsv() {
     'Ceiling Fan,,,1200 mm,Purchased - not placed yet,,,,2025-09-10,3200,Fan Mart,2027-09-09,,20\n';
 }
 
+const IMP = { kind: 'assets' };
+const impSeg = () => { const st = !!(S.mods.po && poCan('procurement', 'admin')), as = canEdit(); return `<p class="crumbs"><a href="#/po/installs">Add asset/stock</a> / Import</p>` + (st && as ? `<div class="seg segl" style="margin:0 0 10px"><a class="${IMP.kind === 'assets' ? 'on' : ''}" data-ik="assets">Assets</a><a class="${IMP.kind === 'stock' ? 'on' : ''}" data-ik="stock">Stock</a></div>` : ''); };
+const impBind = () => view.querySelectorAll('[data-ik]').forEach(b => { b.onclick = () => { IMP.kind = b.dataset.ik; viewImport(); }; });
+/* stock import: project, item, quantity, minimum, note */
+async function viewImportStock() {
+  await poLoad();
+  view.innerHTML = `${impSeg()}<div class="card"><h2>Import stock from Excel or CSV</h2>
+    <p>Use an .xlsx or .csv file. <b>Row 1 must be these headers</b> (small letters): <b>project, item, quantity, minimum, note</b>. The first sheet is read. One row = one item in one project.</p>
+    <div class="tw"><table><tr><th>Header</th><th>Required?</th><th>What to enter</th><th>Example</th></tr><tr><td><b>project</b></td><td>Yes</td><td>Project name or code, as in Masters</td><td>Project A</td></tr><tr><td><b>item</b></td><td>Yes</td><td>Item name or code. The item must exist and must not be marked as an asset</td><td>Cement</td></tr><tr><td><b>quantity</b></td><td>Yes</td><td>Stock held now. It replaces the current figure, the same as Add stock</td><td>100</td></tr><tr><td><b>minimum</b></td><td>No</td><td>Low-stock level. Blank keeps the current one</td><td>20</td></tr><tr><td><b>note</b></td><td>No</td><td>Shown in the stock movements</td><td>Opening stock</td></tr></table></div>
+    <p class="mute">The whole file is checked first; nothing is saved if any row has a mistake.</p>
+    <button class="btn sec" id="stpl">Download template (CSV)</button><h3>Choose your file</h3><input id="sfl" type="file" accept=".xlsx,.xls,.csv"><div id="out" style="margin-top:12px"></div></div>`;
+  impBind();
+  $('#stpl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['project,item,quantity,minimum,note\nProject A,Cement,100,20,Opening stock\n'], { type: 'text/csv' })); a.download = 'stock_import_template.csv'; a.click(); };
+  $('#sfl').onchange = async () => {
+    const f = $('#sfl').files[0]; if (!f) return; $('#out').innerHTML = '<p class="mute">Reading file...</p>';
+    try {
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' }), raw = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '', raw: true });
+      const nm = s => String(s == null ? '' : s).trim().toLowerCase(), props = new Map(), items = new Map(), cur = new Map();
+      (S.props || []).forEach(p => { props.set(nm(p.name), p); if (p.code) props.set(nm(p.code), p); });
+      PO.items.filter(i => i.active && !i.is_asset).forEach(i => { items.set(nm(i.name), i); if (i.code) items.set(nm(i.code), i); });
+      const st = await sb.from('po_stock').select('*').limit(5000); if (st.error) throw st.error; (st.data || []).forEach(s => cur.set(s.property_id + '|' + s.item_id, s));
+      const errors = [], out = [], seen = new Set();
+      if (!raw.length) errors.push('The file has no rows.');
+      raw.forEach((r0, i) => {
+        const r = {}; Object.entries(r0).forEach(([k, v]) => { r[nm(k).replace(/\s+/g, '_')] = v; }); const n = i + 2;
+        const p = props.get(nm(r.project)), it = items.get(nm(r.item)), q = r.quantity === '' ? NaN : Number(r.quantity), mn = r.minimum === '' || r.minimum == null ? null : Number(r.minimum);
+        if (!p) errors.push(`Row ${n}: project "${r.project}" was not found.`); if (!it) errors.push(`Row ${n}: item "${r.item}" was not found, or it is marked as an asset.`);
+        if (!(q >= 0)) errors.push(`Row ${n}: quantity must be a number, 0 or more.`); if (mn !== null && !(mn >= 0)) errors.push(`Row ${n}: minimum must be a number, 0 or more.`);
+        if (p && it) { const k = p.id + '|' + it.id; if (seen.has(k)) errors.push(`Row ${n}: ${it.name} for ${p.name} is already in an earlier row.`); seen.add(k); out.push({ p, it, q, mn: mn === null ? numv((cur.get(k) || {}).min_qty) : mn, note: String(r.note || '').trim() || 'Imported stock' }); }
+      });
+      $('#out').innerHTML = errors.length ? `<p class="err"><b>${errors.length} problem(s) found. Fix the file and choose it again.</b></p><div class="tw"><table>${errors.slice(0, 50).map(e => `<tr><td class="err">${esc(e)}</td></tr>`).join('')}</table></div>`
+        : `<p><b>File is OK.</b> ${out.length} stock line(s) will be set.</p><div class="tw"><table><tr><th>Project</th><th>Item</th><th class="num">Quantity</th><th class="num">Minimum</th></tr>${out.slice(0, 5).map(x => `<tr><td>${esc(x.p.name)}</td><td>${esc(x.it.name)}</td><td class="num">${x.q}</td><td class="num">${x.mn}</td></tr>`).join('')}</table></div><button class="btn" id="sgo">Import ${out.length} stock line(s)</button>`;
+      if ($('#sgo')) $('#sgo').onclick = async () => {
+        const btn = $('#sgo'); btn.disabled = true; let done = 0;
+        try { for (const x of out) { btn.textContent = `Importing... ${done} of ${out.length}`; await rpc('stock_set', { p_prop: x.p.id, p_item: x.it.id, p_qty: x.q, p_min: x.mn, p_note: x.note }); done++; }
+          $('#out').innerHTML = `<p><b>Done. ${done} stock line(s) set.</b></p><button class="btn" id="vi">View inventory</button>`; $('#vi').onclick = () => go('#/po/stock');
+        } catch (e) { $('#out').innerHTML = `<p class="err"><b>Import stopped: ${esc(e.message || e)}</b></p><p>${done} line(s) were set before the error. Check Inventory before trying again.</p>`; }
+      };
+    } catch (e) { $('#out').innerHTML = ''; fail(e); }
+  };
+}
 function viewImport() {
-  if (!canEdit()) { view.innerHTML = '<p>Page not available for your role.</p>'; return; }
-  view.innerHTML = `<div class="card"><h2>Import assets from Excel or CSV</h2>
+  if (!canEdit() && !(S.mods.po && poCan('procurement', 'admin'))) { view.innerHTML = '<p>Page not available for your role.</p>'; return; }
+  if (IMP.kind === 'stock' || !canEdit()) { IMP.kind = 'stock'; return viewImportStock().catch(fail); }
+  view.innerHTML = `${impSeg()}<div class="card"><h2>Import assets from Excel or CSV</h2>
     <p>Use an .xlsx or .csv file. <b>Row 1 must be the headers below, spelled exactly like this</b> (small letters, underscores, no spaces). The first sheet is read. One row = one item, or several identical items if you use <b>quantity</b>.</p>
     <p><b>Placed or not placed:</b> the columns <b>project, room and status must exist</b> in row 1. For an asset that is only purchased, leave all three cells empty; the Projects team assigns it later. If <b>project</b> is filled, then <b>room</b> and <b>status</b> must be filled too.</p>
     <div class="tw"><table><tr><th>Header</th><th>Required?</th><th>What to enter</th><th>Example</th></tr>
@@ -1259,6 +1321,7 @@ function viewImport() {
     <input id="fl" type="file" accept=".xlsx,.xls,.csv">
     ${can('procurement') ? '<label style="display:flex;gap:8px;align-items:center"><input id="ar" type="checkbox" style="width:auto"> Create rooms that do not exist yet</label>' : ''}
     <div id="out" style="margin-top:12px"></div></div>`;
+  impBind();
   $('#tpl').onclick = () => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([templateCsv()], { type: 'text/csv' })); a.download = 'asset_import_template.csv'; a.click();
   };
