@@ -168,8 +168,11 @@ async function poInvoice(id) {
 /* ---------- Install ---------- */
 const IS = { d: null, lines: [] };
 async function poInstalls() {
-  return wfList({ key: 'install', title: 'Install (received items become assets)', hint: 'Approved receipts can be installed into a room or the store. On approval the assets are created with tags, ready for QR labels.', table: 'po_installs',
-    open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/install/', newBtn: poCan('procurement', 'admin') ? '+ New install' : '', empty: 'No installs yet.',
+  const canA = canEdit(), canS = poCan('procurement', 'admin');
+  return wfList({ key: 'install', title: 'Add asset/stock', hint: 'Where an asset or stock item enters the inventory. Install received items from an approved order into a room or the store, or add an asset or stock directly when there is no PO (opening stock, gifts, old assets).', table: 'po_installs',
+    head: (canA ? '<button class="btn sec" id="addas">+ Add asset (no PO)</button>' : '') + (canS ? '<button class="btn sec" id="addst">+ Add stock (no PO)</button>' : ''),
+    onInit: () => { if ($('#addas')) $('#addas').onclick = () => go('#/form'); if ($('#addst')) $('#addst').onclick = () => stockSetDialog('', '', () => go('#/po/stock')); },
+    open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/install/', newBtn: poCan('procurement', 'admin') ? '+ Install received items' : '', empty: 'No installs yet.',
     cols: [['Number', r => `<b>${esc(r.install_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Project', r => propName(r.property_id)], ['Where', r => r.to_store ? 'Store' : (S.allRooms.find(x => x.id === r.room_id) || {}).name || '-'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Install items from which order?', async id => { go('#/po/install/' + await rpc('install_create', { p_doc: id })); }) });
 }
@@ -181,7 +184,7 @@ async function poInstall(id) {
   IS.d = d; IS.lines = (b.data || []).map(x => ({ ...x }));
   const edit = d.status === 'draft' && poCan('procurement', 'admin'), reload = () => poInstall(id).catch(fail), made = (c.data || []).length;
   const roomsFor = p => S.rooms.filter(r => r.property_id === p).sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }));
-  view.innerHTML = `<p class="crumbs"><a id="scr">Installs</a> / ${esc(d.install_no)}</p>${pageHead(`${esc(d.install_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="ssave">Save</button><button class="btn" id="ssub">Submit for approval</button>' : '')}
+  view.innerHTML = `<p class="crumbs"><a id="scr">Add asset/stock</a> / ${esc(d.install_no)}</p>${pageHead(`${esc(d.install_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="ssave">Save</button><button class="btn" id="ssub">Submit for approval</button>' : '')}
     ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Installed']], d.status)}
     <div class="pdgrid"><div>
       <div class="card"><div class="kv2"><div><label>Order</label><div class="ro">${esc(d.base_no)}</div></div>

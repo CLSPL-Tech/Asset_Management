@@ -169,39 +169,72 @@ async function poInvoiceRA(id) {
   if (!isNew) { flowRender('invoice', d.id, reload).catch(() => { }); evRender('invoice', d.id); poFilesBox('invoice', d.id, true); accLinkNote(d).catch(() => { }); }
 }
 
-/* ---------- Inventory by project ---------- */
-const INV = { prop: '' };
+/* ---------- Inventory: every asset and every stock item ---------- */
+const INV = { prop: '', kind: 'all', q: '', page: 0, off: false };
+const INV_PAGE = 50;
+/* set or adjust the stock of one item in one project; used by Inventory and Add asset/stock */
+async function stockSetDialog(prop, itemId, after) {
+  await poLoad();
+  const items = PO.items.filter(i => i.active && !i.is_asset), props = S.props || [];
+  const cur = itemId ? (await sb.from('po_stock').select('*').eq('property_id', prop).eq('item_id', itemId).maybeSingle()).data : null, it = itemId ? PO.items.find(i => i.id === itemId) : null;
+  modal({ title: itemId ? 'Adjust stock' : 'Add stock', save: 'Save', body: `${itemId ? `<p><b>${esc((it || {}).name)}</b> at ${esc(propName(prop))}</p><input type="hidden" id="sit" value="${itemId}"><input type="hidden" id="spr" value="${prop}">`
+      : `<label>Project</label><select id="spr"><option value="">Choose project</option>${props.map(p => `<option value="${p.id}" ${p.id === (prop && prop !== '__none' ? prop : '') ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select><label>Item</label><select id="sit"><option value="">Choose item</option>${items.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select>`}
+    <label>Quantity in stock</label><input id="sq" type="number" min="0" step="any" value="${cur ? esc(cur.qty) : ''}"><label>Minimum level (for the low-stock mark)</label><input id="smin" type="number" min="0" step="any" value="${cur ? esc(cur.min_qty) : ''}"><label>Note</label><input id="snote" placeholder="Opening stock, count correction">`,
+    onSave: async () => { if (!mval('spr') || !mval('sit')) throw new Error('Choose a project and an item.'); await rpc('stock_set', { p_prop: mval('spr'), p_item: mval('sit'), p_qty: numv(mval('sq')), p_min: numv(mval('smin')), p_note: mval('snote') || null }); toast('Saved'); if (after) after(); } });
+}
+function lifeOf(a, moving) {
+  if (!a.active) return ['Discarded', 'po-void'];
+  if (moving) return ['In transfer', 'wf-submitted'];
+  if (!a.property_id) return ['Not installed', ''];
+  return a.in_store ? ['In store', ''] : ['Installed', 'wf-approved'];
+}
 async function poStock() {
   await poLoad();
-  const proc = poCan('procurement', 'admin');
-  const [a, b] = await Promise.all([sb.from('po_stock').select('*').limit(5000), sb.from('po_stock_moves').select('*').order('at', { ascending: false }).limit(60)]);
-  if (a.error) throw a.error; if (b.error) throw b.error;
-  const items = PO.items.filter(i => i.active && !i.is_asset), byId = {}; PO.items.forEach(i => { byId[i.id] = i; });
-  const props = S.props || [];
-  if (!INV.prop && props[0]) INV.prop = props[0].id;
-  const st = (a.data || []).filter(s => s.property_id === INV.prop);
-  const stIds = new Set(st.map(s => s.item_id));
-  const rows = st.map(s => ({ ...s, it: byId[s.item_id] || {} })).sort((x, y) => String(x.it.name).localeCompare(String(y.it.name)));
-  const low = rows.filter(r => numv(r.min_qty) > 0 && numv(r.qty) <= numv(r.min_qty)).length;
-  view.innerHTML = `${pageHead('Inventory', proc ? '<button class="btn" id="sadd">+ Set stock</button><button class="btn sec" id="smto">Material transfer</button>' : '<button class="btn sec" id="smto">Material transfer</button>')}
-    <p class="mute">Stock of items that are not tracked as assets, by project. It goes up when an approved receipt names the project, and moves between projects through a material transfer (MTO). Items tracked as assets are in the Asset Manager.</p>
-    <div class="filters"><select id="sprop">${props.map(p => `<option value="${p.id}" ${p.id === INV.prop ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${low ? `<span class="badge po-void">${low} at or below minimum</span>` : ''}</div>
-    ${rows.length ? `<div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">In stock</th><th class="num">Minimum</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.it.name)}</b> <small class="mute">${esc(r.it.code || '')}</small></td><td>${esc(r.it.unit || '')}</td><td class="num" style="${numv(r.min_qty) > 0 && numv(r.qty) <= numv(r.min_qty) ? 'color:#b3261e;font-weight:600' : ''}">${poMoney0(r.qty)}</td><td class="num">${poMoney0(r.min_qty)}</td>
-      <td class="nw"><button class="btn sec sm" data-iss="${r.item_id}">Issue</button>${proc ? ` <button class="btn sec sm" data-adj="${r.item_id}">Adjust</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No stock recorded for this project yet.</p>'}
-    <h3>Recent movements</h3>${(b.data || []).filter(x => x.property_id === INV.prop).length ? `<div class="tw"><table><thead><tr><th>When</th><th>Item</th><th>Type</th><th class="num">Qty</th><th>Reference</th><th>By</th></tr></thead><tbody>${(b.data || []).filter(x => x.property_id === INV.prop).map(x => `<tr><td class="nw">${esc(fmtWhen(x.at))}</td><td>${esc((byId[x.item_id] || {}).name)}</td><td>${esc(({ opening: 'Opening', adjust: 'Adjust', receipt: 'Receipt', mto_out: 'Transfer out', mto_in: 'Transfer in', issue: 'Issued' })[x.kind] || x.kind)}</td><td class="num">${poMoney0(x.qty)}</td><td>${esc(x.ref || x.note || '')}</td><td>${esc(x.by_name)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">None yet.</p>'}`;
-  $('#sprop').onchange = e => { INV.prop = e.target.value; poStock().catch(fail); };
-  on3('smto', async () => go('#/po/mtos'));
-  const itemSel = () => `<label>Item</label><select id="sit">${items.map(i => `<option value="${i.id}">${esc(i.name)}${stIds.has(i.id) ? '' : ''}</option>`).join('')}</select>`;
-  const setDlg = (id) => {
-    const cur = id ? rows.find(r => r.item_id === id) : null;
-    modal({ title: id ? 'Adjust stock' : 'Set stock', save: 'Save', body: `${id ? `<p><b>${esc(cur.it.name)}</b></p><input type="hidden" id="sit" value="${id}">` : itemSel()}<label>Quantity in stock</label><input id="sq" type="number" min="0" step="any" value="${cur ? esc(cur.qty) : ''}"><label>Minimum level (for the low-stock mark)</label><input id="smin" type="number" min="0" step="any" value="${cur ? esc(cur.min_qty) : ''}"><label>Note</label><input id="snote" placeholder="Opening stock, count correction">`,
-      onSave: async () => { await rpc('stock_set', { p_prop: INV.prop, p_item: mval('sit'), p_qty: numv(mval('sq')), p_min: numv(mval('smin')), p_note: mval('snote') || null }); toast('Saved'); poStock().catch(fail); } });
-  };
-  on3('sadd', async () => setDlg(null));
+  const proc = poCan('procurement', 'admin'), props = S.props || [], byId = {}; PO.items.forEach(i => { byId[i.id] = i; });
+  const showS = INV.kind !== 'assets', showA = INV.kind !== 'stock', pf = INV.prop && INV.prop !== '__none' ? INV.prop : '';
+  const t = INV.q.trim(), tn = t.match(/^(?:ast-?)?0*(\d+)$/i), w = tn ? '' : t.replace(/[,()%*]/g, ' ').trim();
+  let rows = [], moves = [], assets = [], total = 0, low = 0, moving = new Set();
+  if (showS) {
+    const [a, b] = await Promise.all([sb.from('po_stock').select('*').limit(5000), sb.from('po_stock_moves').select('*').order('at', { ascending: false }).limit(200)]);
+    if (a.error) throw a.error; if (b.error) throw b.error;
+    rows = (a.data || []).filter(s => INV.prop !== '__none' && (!pf || s.property_id === pf)).map(s => ({ ...s, it: byId[s.item_id] || {} })).filter(r => !t || (tn ? false : String(r.it.name || '').toLowerCase().includes(w.toLowerCase()) || String(r.it.code || '').toLowerCase().includes(w.toLowerCase())))
+      .sort((x, y) => String(x.it.name).localeCompare(String(y.it.name)) || propName(x.property_id).localeCompare(propName(y.property_id)));
+    low = rows.filter(r => numv(r.min_qty) > 0 && numv(r.qty) <= numv(r.min_qty)).length;
+    moves = (b.data || []).filter(x => !pf || x.property_id === pf).slice(0, 30);
+  }
+  if (showA) {
+    let q = sb.from('assets').select('*', { count: 'exact' }).eq('active', !INV.off);
+    if (INV.prop === '__none') q = q.is('property_id', null); else if (pf) q = q.eq('property_id', pf);
+    if (tn) q = q.eq('tag_no', Number(tn[1])); else if (w) q = q.or(`item_type.ilike.%${w}%,name.ilike.%${w}%,description.ilike.%${w}%,vendor.ilike.%${w}%`);
+    const from = INV.page * INV_PAGE, r = await q.order('tag_no').range(from, from + INV_PAGE - 1); if (r.error) throw r.error;
+    assets = r.data || []; total = r.count || 0;
+    if (assets.length) { try { const m = await sb.from('po_mto_lines').select('asset_id, po_mtos!inner(status)').in('asset_id', assets.map(x => x.id)).eq('po_mtos.status', 'submitted'); (m.data || []).forEach(x => moving.add(x.asset_id)); } catch (e) { } }
+  }
+  const from = INV.page * INV_PAGE;
+  view.innerHTML = `${pageHead('Inventory', proc ? '<button class="btn" id="sadd">+ Add stock</button>' : '')}
+    <p class="mute">Everything you hold, assets and stock. Assets are tracked one by one by tag; stock is tracked by quantity per project. To add items use Add asset/stock, and to move them use Transfer.</p>
+    <div class="filters"><select id="sprop"><option value="">All projects</option><option value="__none" ${INV.prop === '__none' ? 'selected' : ''}>Not placed in a project</option>${props.map(p => `<option value="${p.id}" ${p.id === INV.prop ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <select id="skind"><option value="all" ${INV.kind === 'all' ? 'selected' : ''}>Assets and stock</option><option value="assets" ${INV.kind === 'assets' ? 'selected' : ''}>Assets only</option><option value="stock" ${INV.kind === 'stock' ? 'selected' : ''}>Stock only</option></select>
+      <input id="sq2" value="${esc(INV.q)}" placeholder="Search tag, item, description" style="max-width:260px">${showA && proc ? `<label class="chk"><input type="checkbox" id="soff" ${INV.off ? 'checked' : ''}> Show discarded assets</label>` : ''}${low ? `<span class="badge po-void">${low} stock item(s) at or below minimum</span>` : ''}</div>
+    ${showS ? `<div class="card"><h3 style="margin-top:0">Stock <span class="mute">(${rows.length})</span></h3>${rows.length ? `<div class="tw"><table><thead><tr><th>Item</th><th>Project</th><th>Unit</th><th class="num">In stock</th><th class="num">Minimum</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.it.name)}</b> <small class="mute">${esc(r.it.code || '')}</small></td><td>${esc(propName(r.property_id))}</td><td>${esc(r.it.unit || '')}</td><td class="num" style="${numv(r.min_qty) > 0 && numv(r.qty) <= numv(r.min_qty) ? 'color:#b3261e;font-weight:600' : ''}">${poMoney0(r.qty)}</td><td class="num">${poMoney0(r.min_qty)}</td>
+      <td class="nw"><button class="btn sec sm" data-iss="${r.item_id}" data-p="${r.property_id}">Issue</button>${proc ? ` <button class="btn sec sm" data-adj="${r.item_id}" data-p="${r.property_id}">Adjust</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No stock matches. Use Add stock to record opening stock.</p>'}
+      ${moves.length ? `<h3>Recent stock movements</h3><div class="tw"><table><thead><tr><th>When</th><th>Item</th><th>Project</th><th>Type</th><th class="num">Qty</th><th>Reference</th><th>By</th></tr></thead><tbody>${moves.map(x => `<tr><td class="nw">${esc(fmtWhen(x.at))}</td><td>${esc((byId[x.item_id] || {}).name)}</td><td>${esc(propName(x.property_id))}</td><td>${esc(({ opening: 'Opening', adjust: 'Adjust', receipt: 'Receipt', mto_out: 'Transfer out', mto_in: 'Transfer in', issue: 'Issued' })[x.kind] || x.kind)}</td><td class="num">${poMoney0(x.qty)}</td><td>${esc(x.ref || x.note || '')}</td><td>${esc(x.by_name)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>` : ''}
+    ${showA ? `<div class="card"><h3 style="margin-top:0">Assets <span class="mute">(${total})</span></h3><p class="mute">${total ? `Showing ${from + 1}-${from + assets.length} of ${total}. Tap a row to open the asset.` : 'No assets match.'}</p>
+      ${assets.length ? `<div class="tw"><table><thead><tr><th>Tag</th><th>Item</th><th>Description</th><th>Project</th><th>Room</th><th>Stage</th><th>Condition</th><th>Last audited</th></tr></thead><tbody>${assets.map(a => { const l = lifeOf(a, moving.has(a.id)); return `<tr class="click" data-id="${a.id}"><td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${esc(a.description)}</td><td>${esc(propName(a.property_id))}</td><td>${esc(roomLabel(a))}</td><td><span class="badge ${l[1]}">${l[0]}</span></td><td>${a.status ? badge(a.status) : '<span class="mute">-</span>'}</td><td>${a.last_audited_at ? esc(new Date(a.last_audited_at).toLocaleDateString()) : '<span class="mute">-</span>'}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
+      <button class="btn sec" id="sprev" ${INV.page === 0 ? 'disabled' : ''}>Previous</button><button class="btn sec" id="snext" ${from + assets.length >= total ? 'disabled' : ''}>Next</button></div>` : ''}`;
+  const again = () => poStock().catch(fail);
+  $('#sprop').onchange = e => { INV.prop = e.target.value; INV.page = 0; again(); };
+  $('#skind').onchange = e => { INV.kind = e.target.value; INV.page = 0; again(); };
+  $('#sq2').onkeydown = e => { if (e.key === 'Enter') { INV.q = e.target.value; INV.page = 0; again(); } };
+  if ($('#soff')) $('#soff').onchange = e => { INV.off = e.target.checked; INV.page = 0; again(); };
+  if ($('#sprev')) $('#sprev').onclick = () => { INV.page = Math.max(0, INV.page - 1); again(); };
+  if ($('#snext')) $('#snext').onclick = () => { INV.page++; again(); };
+  on3('sadd', async () => stockSetDialog(INV.prop, '', again));
   view.onclick = e => {
-    const i = e.target.closest('[data-iss]'), j = e.target.closest('[data-adj]');
-    if (j) setDlg(j.dataset.adj);
-    if (i) { const r = rows.find(x => x.item_id === i.dataset.iss); modal({ title: 'Issue from stock', save: 'Issue', body: `<p><b>${esc(r.it.name)}</b> - ${poMoney0(r.qty)} in stock</p><label>Quantity issued</label><input id="iq" type="number" min="0" step="any"><label>Note (where or for what)</label><input id="inote">`, onSave: async () => { await rpc('stock_issue', { p_prop: INV.prop, p_item: i.dataset.iss, p_qty: numv(mval('iq')), p_note: mval('inote') || null }); toast('Issued'); poStock().catch(fail); } }); }
+    const i = e.target.closest('[data-iss]'), j = e.target.closest('[data-adj]'), tr = e.target.closest('tr.click[data-id]');
+    if (j) return stockSetDialog(j.dataset.p, j.dataset.adj, again);
+    if (i) { const r = rows.find(x => x.item_id === i.dataset.iss && x.property_id === i.dataset.p); modal({ title: 'Issue from stock', save: 'Issue', body: `<p><b>${esc(r.it.name)}</b> at ${esc(propName(r.property_id))} - ${poMoney0(r.qty)} in stock</p><label>Quantity issued</label><input id="iq" type="number" min="0" step="any"><label>Note (where or for what)</label><input id="inote">`, onSave: async () => { await rpc('stock_issue', { p_prop: i.dataset.p, p_item: i.dataset.iss, p_qty: numv(mval('iq')), p_note: mval('inote') || null }); toast('Issued'); again(); } }); return; }
+    if (tr) go('#/asset/' + tr.dataset.id);
   };
 }
 

@@ -4,7 +4,7 @@ const PO_SIDE = r => {
   const g = [
     ['Overview', [['po/dash', 'Dashboard'], ['po/budget', 'Budget'], ['po/inbox', 'My approvals']]],
     ['Procure to Pay', [['po/indents', 'Indent'], ['po/rfqs', 'RFQ2'], ['po/docs', 'Procure (PO / WO)'], ['po/receipts', 'Receive'], ['po/invoices', 'Pay']]],
-    ['Asset and Stock', [['po/installs', 'Install'], ['po/stock', 'Inventory'], ['po/mtos', 'Transfer'], ['po/discards', 'Discard']]],
+    ['Asset and Stock', [['po/installs', 'Add asset/stock'], ['po/stock', 'Inventory'], ['po/mtos', 'Transfer'], ['po/discards', 'Discard']]],
   ];
   return g;
 };

@@ -240,6 +240,10 @@ function setNav() {
     const tb = (TABS[S.profile.role] || []).filter(([k]) => !['report', 'settings'].includes(k)), ls = tb.map(([k, t]) => link(k, t, false)), ag = groups.find(g => g[0] === 'Asset and Stock');
     if (ag) { ag[1] = ls.concat(ag[1]); if (tb.length) ag[2] = tb[0][0]; } else if (tb.length) groups.push(['Asset and Stock', ls, tb[0][0]]);
   }
+  { /* Asset and Stock follows the life of an item: see it, add it, label it, check it, move it, remove it */
+    const ag = groups.find(g => g[0] === 'Asset and Stock'), ORD = ['summary', 'po/stock', 'po/installs', 'print', 'audit', 'po/mtos', 'po/discards'], key = h => ((h.match(/data-v="([^"]+)"/) || [])[1]) || '';
+    if (ag) { const at = k => { const i = ORD.indexOf(k); return i < 0 ? 99 : i; }; ag[1] = ag[1].map((h, i) => [h, i]).sort((x, y) => at(key(x[0])) - at(key(y[0])) || x[1] - y[1]).map(x => x[0]); ag[2] = key(ag[1][0]) || ag[2]; }
+  }
   const mg = []; if (perm('reports', 'v') > 0 || S.mods.asset) mg.push(link('reports', 'Reports', false)); if (setItems().length) mg.push('<a href="#/settings/home" data-v="settings">Settings</a>');
   if (mg.length) groups.push(['Manage', mg, mg.length === 1 && !perm('reports', 'v') && !S.mods.asset ? 'settings/home' : 'reports']);
   $('#hgroups').innerHTML = groups.map((g, i) => `<a class="tg" data-g="${i}" href="#/${g[2]}">${esc(g[0])}</a>`).join('');
@@ -393,14 +397,12 @@ async function viewSummary() {
     <p class="mute" style="margin:0 4px 8px">Tap a project or item row below to see its assets.</p>
     <div class="card"><h2>Project-wise</h2><div class="tw"><table>${head('Project', true)}${s.by_property.map(p => row(p.name, p, true, 'data-p="' + p.id + '"')).join('') || '<tr><td>No projects yet</td></tr>'}${s.unassigned.total ? `<tr class="clk" data-p="__none"><td><i>Unassigned</i></td><td class="num">${s.unassigned.total}</td><td></td><td></td><td></td><td></td><td></td><td class="num">${money(s.unassigned.cost)}</td></tr>` : ''}</table></div></div>
     <div class="card"><h2>Item-wise</h2><div class="tw"><table>${head('Item')}${s.by_item.map(i => row(i.item_type, i, false, 'data-i="' + esc(i.item_type) + '"')).join('') || '<tr><td>No assets yet</td></tr>'}</table></div></div>
-    <div class="card"><h2>Project x Item (count)</h2><div class="tw"><table><tr><th>Project</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr>${matrix}${matrixU}</table></div></div>
-    <div class="card"><h2>Structure</h2><p class="mute" style="margin-top:0">Project &rarr; Floor &rarr; Room type &rarr; Room. Tap a name to open it; the number is the asset count and the dot shows audit progress.</p><div id="sumtree"></div></div>`;
+    <div class="card"><h2>Project x Item (count)</h2><div class="tw"><table><tr><th>Project</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr>${matrix}${matrixU}</table></div></div>`;
   view.onclick = e => {
     const tr = e.target.closest('tr[data-p],tr[data-i]'); if (!tr) return;
     resetList(tr.dataset.p ? { fp: tr.dataset.p } : { ft: tr.dataset.i });
     go('#/assets');
   };
-  renderStructure($('#sumtree'), { ro: true, state: TS.summary }).catch(e => { const b = $('#sumtree'); if (b) b.innerHTML = `<p class="err">${esc(e.message || e)}</p>`; });
 }
 
 /* ---------- Asset list (paged, filtered in the database) + bulk assign ---------- */
@@ -470,7 +472,7 @@ async function viewAssets() {
     if (error) return fail(error);
     $('#thead').innerHTML = `<tr>${sel ? '<th><input type="checkbox" id="selall" title="Tick all on this page"></th>' : ''}<th>Tag</th><th>Item</th><th>Size</th><th>Description</th><th>Project</th><th>Room</th><th>Status</th><th>Last audited</th><th>Warranty</th><th></th></tr>`;
     $('#count').textContent = count === 0 ? 'No assets match.' : `Showing ${from + 1}-${from + data.length} of ${count}`;
-    $('#rows').innerHTML = data.map(a => `<tr class="click" data-id="${a.id}">${sel ? `<td><input type="checkbox" class="sel" data-id="${a.id}" ${SEL.has(a.id) ? 'checked' : ''}></td>` : ''}<td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${esc(a.size)}</td><td>${esc(a.description)}</td><td>${esc(propName(a.property_id))}</td><td>${esc(roomLabel(a))}</td><td>${badge(a.status)}</td><td>${a.last_audited_at ? esc(new Date(a.last_audited_at).toLocaleDateString()) : '<span class="mute">-</span>'}</td><td>${esc(warrantyText(a))}</td><td class="nw">${a.property_id && can('procurement') ? `<button class="btn sec sm" data-xf="${a.id}">Transfer</button>` : ''}</td></tr>`).join('');
+    $('#rows').innerHTML = data.map(a => `<tr class="click" data-id="${a.id}">${sel ? `<td><input type="checkbox" class="sel" data-id="${a.id}" ${SEL.has(a.id) ? 'checked' : ''}></td>` : ''}<td>${tagOf(a)}</td><td>${esc(a.item_type)}${a.name ? '<br><span class="mute">' + esc(a.name) + '</span>' : ''}</td><td>${esc(a.size)}</td><td>${esc(a.description)}</td><td>${esc(propName(a.property_id))}</td><td>${esc(roomLabel(a))}</td><td>${badge(a.status)}</td><td>${a.last_audited_at ? esc(new Date(a.last_audited_at).toLocaleDateString()) : '<span class="mute">-</span>'}</td><td>${esc(warrantyText(a))}</td><td></td></tr>`).join('');
     $('#prev').disabled = L.page === 0; $('#next').disabled = from + data.length >= count;
     if ($('#selall')) $('#selall').onchange = () => {
       document.querySelectorAll('#rows input.sel').forEach(c => { c.checked = $('#selall').checked; if (c.checked) SEL.add(c.dataset.id); else SEL.delete(c.dataset.id); });
