@@ -231,14 +231,19 @@ function setNav() {
   document.body.classList.add('hasside');
   $('#nav').innerHTML = '';
   const link = (k, t, po) => `<a href="#/${k}" data-v="${k}">${esc(t)}${po ? `<span class="sbd" data-b="${k}"></span>` : ''}</a>`;
-  const assetHtml = S.mods.asset ? '<div class="sg">Asset Manager</div>' + TABS[S.profile.role].filter(([k]) => !['report', 'settings'].includes(k)).map(([k, t]) => link(k, t, false)).join('') : '';
-  const manage = '<div class="sg">Manage</div>' + link('reports', 'Reports', false) + (setItems().length ? '<a href="#/settings/home" data-v="settings">Settings</a>' : '');
-  const grp = ([g, items]) => `<div class="sg">${esc(g)}</div>` + items.map(([k, t]) => link(k, t, true)).join('');
-  let h = '';
-  if (S.mods.po) { const gs = PO_SIDE(S.poRole); let wi = gs.findIndex(g => g[0] === 'Accounts and stores'); if (wi < 0) wi = gs.findIndex(g => g[0] === 'Workflow'); h = gs.slice(0, wi + 1).map(grp).join('') + assetHtml + gs.slice(wi + 1).map(grp).join('') + manage; }
-  else h = assetHtml + manage;
+  const groups = [];
+  if (S.mods.po) PO_SIDE(S.poRole).forEach(([g, items]) => groups.push([g, items.map(([k, t]) => link(k, t, true)), items[0][0]]));
+  if (S.mods.asset) { const tb = (TABS[S.profile.role] || []).filter(([k]) => !['report', 'settings'].includes(k)); if (tb.length) groups.push(['Asset Manager', tb.map(([k, t]) => link(k, t, false)), tb[0][0]]); }
+  const mg = [link('reports', 'Reports', false)]; if (setItems().length) mg.push('<a href="#/settings/home" data-v="settings">Settings</a>');
+  groups.push(['Manage', mg, 'reports']);
+  const h = '<div class="tn1">' + groups.map((g, i) => `<a class="tg" data-g="${i}" href="#/${g[2]}">${esc(g[0])}</a>`).join('') + '</div><div class="tn2">' + groups.map((g, i) => `<div class="tp" data-g="${i}">${g[1].join('')}</div>`).join('') + '</div>';
   $('#side').innerHTML = h;
   if (S.mods.po) poSideCounts();
+}
+/* top bar: show the page links of the group that holds the current page */
+function syncTop() {
+  const on = document.querySelector('#side .tp a.on'); const g = on ? on.closest('.tp').dataset.g : (document.querySelector('#side .tp.act') || {dataset: {}}).dataset.g || '0';
+  document.querySelectorAll('#side .tg, #side .tp').forEach(e => e.classList.toggle('act', e.dataset.g === g));
 }
 async function poSideCounts() {
   const c = await poHomeCounts(); if (c.err) return;
@@ -257,7 +262,7 @@ async function route() {
   if (!parts[1] || parts[1] === 'home') return go(landing());
   setNav();
   $('#subbar').innerHTML = '';
-  const hi = k => document.querySelectorAll('#side a').forEach(b => b.classList.toggle('on', b.dataset.v === k));
+  const hi = k => { document.querySelectorAll('#side .tp a').forEach(b => b.classList.toggle('on', b.dataset.v === k)); syncTop(); };
   if (parts[1] === 'reports') return go(S.mods.po ? '#/po/reports' : '#/report');
   if (parts[1] === 'settings' && parts[2] === 'home') { const it = setItems()[0]; if (!it) return go(landing()); return go(it.h); }
   if (parts[1] === 'users') {
