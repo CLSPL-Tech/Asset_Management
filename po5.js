@@ -31,6 +31,8 @@ async function poFilesBox(entity, id, canAdd) {
 /* ---------- RA bill and final certificate ---------- */
 const RA = { lines: [], prep: null };
 // quantity received (approved) and not yet billed on earlier RA bills, never more than the order balance
+// with an advance booked on the order the recovery is worked out by the system and cannot be typed over
+const advLockedFor = a => !!a && numv(a.advance) > 0;
 const fromRecv = l => { const q = Math.min(numv(l.recv_qty) - numv(l.prev_qty), numv(l.qty_ordered) - numv(l.prev_qty)); return q > 0.0001 ? String(Math.round(q * 10000) / 10000) : ''; };
 async function poInvoiceRA(id) {
   await poLoad();
@@ -48,6 +50,7 @@ async function poInvoiceRA(id) {
   const edit = isNew || (d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId)), reload = () => poInvoiceRA(id).catch(fail);
   const paid = pays.reduce((s, p) => s + numv(p.amount), 0), bal = d ? numv(d.total) - paid : 0;
   let lines = [], terms = null, raNo = d ? d.ra_no : null, adv = null;
+    const advLocked = () => advLockedFor(adv);
   if (kind === 'ra') {
     if (edit) {
       const prep = await rpc('ra_prepare', isNew ? { p_doc: docId } : { p_doc: d.document_id, p_exclude: d.id });
@@ -67,7 +70,7 @@ async function poInvoiceRA(id) {
     let gross = 0, gs = 0; RA.lines.forEach(l => { const q = numv(l.this_qty), a = q * numv(l.rate); gross += a; gs += a * numv(l.gst) / 100 * f; });
     const rp = numv(terms && terms.retention_pct), mp = numv(terms && terms.mobil_pct);
     const ret = Math.round(gross * rp) / 100;
-    const mobIn = $('#ramob'), dfl = adv ? advPro(adv.advance, adv.recovered, adv.ordered, adv.billed_before, gross + gs) : null, mob = mobIn && mobIn.value !== '' ? numv(mobIn.value) : (dfl != null ? dfl : Math.round(gross * mp) / 100), oth = numv(mval('raoth'));
+    const mobIn = $('#ramob'), dfl = adv ? advPro(adv.advance, adv.recovered, adv.ordered, adv.billed_before, gross + gs) : null, mob = advLocked() ? (dfl || 0) : mobIn && mobIn.value !== '' ? numv(mobIn.value) : (dfl != null ? dfl : Math.round(gross * mp) / 100), oth = numv(mval('raoth'));
     return { gross, gs, ret, mob, oth, net: gross + gs - ret - mob - oth };
   };
   const m = x => poMoney(Math.round(x * 100) / 100);
@@ -85,10 +88,10 @@ async function poInvoiceRA(id) {
     if (kind === 'final') return '';
     const c = edit ? calc() : { gross: numv(d.work_amt), gs: numv(d.gst), ret: numv(d.retention_amt), mob: numv(d.mobil_amt), oth: numv(d.other_amt), net: numv(d.total) };
     const rp = numv(terms && terms.retention_pct);
-    const advBox = edit && adv && numv(adv.advance) > 0 ? `<div class="trow"><span>Advance paid on this order</span><b>${m(numv(adv.advance))}</b></div><div class="trow"><span>Recovered on earlier bills</span><b>${m(numv(adv.recovered))}</b></div><div class="trow"><span>Left to recover after this bill</span><b id="raadvleft">${m(numv(adv.advance) - numv(adv.recovered) - c.mob)}</b></div><p class="mute">Leave the recovery box empty to recover the advance pro-rata (the last bill takes what is left), or type the amount.</p><hr>` : '';
+    const advBox = edit && adv && numv(adv.advance) > 0 ? `<div class="trow"><span>Advance paid on this order</span><b>${m(numv(adv.advance))}</b></div><div class="trow"><span>Recovered on earlier bills</span><b>${m(numv(adv.recovered))}</b></div><div class="trow"><span>Left to recover after this bill</span><b id="raadvleft">${m(numv(adv.advance) - numv(adv.recovered) - c.mob)}</b></div><p class="mute">The advance is recovered by the system, pro-rata to the order value. The last bill takes what is left. It cannot be changed here.</p><hr>` : '';
     return `${advBox}<div class="trow"><span>Work done this bill</span><b id="rag">${m(c.gross)}</b></div><div class="trow"><span>GST</span><b id="rags">${m(c.gs)}</b></div>
       <div class="trow"><span>Less retention (${rp}%)</span><b id="rar">${m(c.ret)}</b></div>
-      <div class="trow"><span>Less advance / mobilisation recovered</span>${edit ? `<span><input id="ramob" type="number" min="0" step="any" value="${d ? esc(d.mobil_amt) : ''}" placeholder="auto" style="width:150px"></span>` : `<b>- ${m(c.mob)}</b>`}</div>
+      <div class="trow"><span>Less advance / mobilisation recovered</span>${edit ? (advLocked() ? `<b id="ramobv">- ${m(c.mob)}</b>` : `<span><input id="ramob" type="number" min="0" step="any" value="${d ? esc(d.mobil_amt) : ''}" placeholder="auto" style="width:150px"></span>`) : `<b>- ${m(c.mob)}</b>`}</div>
       <div class="trow"><span>Less other deduction</span>${edit ? `<span><input id="raoth" type="number" min="0" step="any" value="${d ? esc(d.other_amt) : ''}" style="width:110px"></span>` : `<b>- ${m(c.oth)}</b>`}</div>
       <div class="trow"><span>Reason for other deduction</span>${edit ? `<input id="raon" value="${esc(d ? d.other_note || '' : '')}">` : `<span>${esc(d.other_note || '-')}</span>`}</div>
       <div class="trow grand"><span>Net payable</span><b id="ranet">${m(c.net)}</b></div>`;
@@ -136,7 +139,7 @@ async function poInvoiceRA(id) {
       tr.querySelector('[data-c=ta]').textContent = poMoney(q * rate); tr.querySelector('[data-c=ca]').textContent = poMoney(cum * rate);
       tr.querySelector('[data-c=bal]').style.color = cum > numv(l.qty_ordered) + 0.0001 ? '#b3261e' : '';
     });
-    if (kind === 'ra' && edit) { const c = calc(); $('#ranet').textContent = m(c.net); $('#rag').textContent = m(c.gross); $('#rags').textContent = m(c.gs); $('#rar').textContent = '- ' + m(c.ret); const mo = $('#ramob'); if (mo && mo.value === '') mo.placeholder = 'auto ' + m(c.mob); const al = $('#raadvleft'); if (al && adv) al.textContent = m(numv(adv.advance) - numv(adv.recovered) - c.mob); }
+    if (kind === 'ra' && edit) { const c = calc(); $('#ranet').textContent = m(c.net); $('#rag').textContent = m(c.gross); $('#rags').textContent = m(c.gs); $('#rar').textContent = '- ' + m(c.ret); const mo = $('#ramob'); if (mo && mo.value === '') mo.placeholder = 'auto ' + m(c.mob); const mv = $('#ramobv'); if (mv) mv.textContent = '- ' + m(c.mob); const al = $('#raadvleft'); if (al && adv) al.textContent = m(numv(adv.advance) - numv(adv.recovered) - c.mob); }
   };
   if (kind === 'ra' && edit) {
     view.oninput = e => { const tr = e.target.closest('#ralines tr[data-i]'); if (tr && e.target.dataset.f) { RA.lines[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; upd(); } else if (['ramob', 'raoth'].includes(e.target.id)) upd(); };
@@ -146,7 +149,7 @@ async function poInvoiceRA(id) {
   const save = async () => {
     const h = { inv_no: mval('rno'), inv_date: mval('rdt'), note: mval('rnote'), other_amt: mval('raoth'), other_note: mval('raon') };
     if (kind === 'ra') {
-      h.mobil_amt = mval('ramob') !== '' ? numv(mval('ramob')) : calc().mob;
+      h.mobil_amt = !advLocked() && mval('ramob') !== '' ? numv(mval('ramob')) : calc().mob;
       return rpc('invoice_save_ra', { p_id: isNew ? null : d.id, p_doc: docIdNow, p_head: h, p_lines: RA.lines.filter(l => numv(l.this_qty) > 0).map(l => ({ item_key: l.item_key, this_qty: numv(l.this_qty) })) });
     }
     if (!isWO) { h.taxable = numv(mval('rtx')); h.gst = numv(mval('rgs')); }

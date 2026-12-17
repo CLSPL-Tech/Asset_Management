@@ -225,3 +225,10 @@ Run `poschema30.sql` in the Supabase SQL editor, then upload `po3.js`, `po4.js` 
 - Advance recovery: the bill pages show the advance paid, recovered and left. Recovery is pro-rata to the order value when the box is empty and the last bill takes what is left; type an amount to override, or 0 to recover nothing. It cannot be more than the advance left. Plain bills have a new "Advance adjusted" box; the bill total is the net payable.
 - 3-way match box: new lines "Received, not yet billed", "Advance recovered on bills", "Advance still to recover". The warning "Invoiced and advance together are more than the order value" now subtracts the advance already recovered. The last line is renamed "Booked invoices less paid" because it only covers bills already booked.
 - Rollback: run `poschema30_rollback.sql`, and put back the previous po3.js, po4.js and po5.js from GitHub history.
+
+## v31 - advance recovery is locked, email says why there is no form link
+Run `poschema31.sql` in the Supabase SQL editor (after poschema30.sql), then upload `po3.js`, `po4.js` and `po5.js`.
+- The advance recovery on a bill or RA bill is worked out by the database (pro-rata to the order value, the last bill takes what is left) and shows as a read-only figure. A value typed or sent by the screen is ignored. Orders with no advance booked keep the editable mobilisation box on RA bills.
+- A saved draft is recalculated each time it is saved. Bills already saved keep their figure.
+- RFQ Email: when the email has no online quote link, a message says why (RFQ no longer open, form closed on the RFQ, form switched off in PO settings).
+- Rollback: run `poschema30.sql` again and put back the previous po3.js, po4.js and po5.js from GitHub history.

@@ -98,10 +98,10 @@ async function poInvoice(id) {
         <div><label>Invoice date</label>${edit ? `<input id="idt" type="date" value="${esc(d ? d.inv_date : new Date().toISOString().slice(0, 10))}">` : `<div class="ro">${esc(poDate(d.inv_date))}</div>`}</div>
         <div><label>Taxable amount</label>${edit ? `<input id="itx" type="number" min="0" step="any" value="${esc(d ? d.taxable : pre ? pre.tx : '')}">` : `<div class="ro">${poMoney(d.taxable)}</div>`}</div>
         <div><label>GST amount</label>${edit ? `<input id="igs" type="number" min="0" step="any" value="${esc(d ? d.gst : pre ? pre.gs : '')}">` : `<div class="ro">${poMoney(d.gst)}</div>`}</div>
-        ${advOn ? `<div id="iadvw"><label>Advance adjusted (deducted from this bill)</label>${edit ? `<input id="imob" type="number" min="0" step="any" value="${d && numv(d.mobil_amt) ? esc(d.mobil_amt) : ''}" placeholder="auto">` : `<div class="ro">${poMoney(d.mobil_amt)}</div>`}</div>` : ''}
+        ${advOn ? `<div id="iadvw"><label>Advance adjusted (deducted from this bill)</label>${edit ? `<input id="imob" readonly tabindex="-1" value="${d && numv(d.mobil_amt) ? esc(d.mobil_amt) : ''}">` : `<div class="ro">${poMoney(d.mobil_amt)}</div>`}</div>` : ''}
         <div class="wide2"><label>Note</label>${edit ? `<textarea id="inote" rows="2">${esc(d ? d.note : '')}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div>
         ${pre ? '<p class="mute">The amounts are filled from approved receipts that are not yet billed. Change them to match the supplier bill.</p>' : ''}
-        ${advOn && edit ? `<p class="mute">Advance paid on this order: ${poMoney(match.advance)}. Still to recover: ${poMoney(match.adv_left)}. Leave the box empty to recover it pro-rata (the last bill takes what is left), or type the amount. Type 0 to recover nothing on this bill.</p>` : ''}
+        ${advOn && edit ? `<p class="mute">Advance paid on this order: ${poMoney(match.advance)}. Still to recover: ${poMoney(match.adv_left)}. The system recovers it pro-rata to the order value. The last bill takes what is left. It cannot be changed here.</p>` : ''}
         <div class="trow grand"><span>Net payable</span><b id="inet">${d ? poMoney(d.total) : poMoney(pre ? numv(pre.tx) + numv(pre.gs) : 0)}</b></div></div>
       ${isNew ? '' : `<div class="card"><h3 style="margin-top:0">Payments</h3>${pays.length ? `<div class="tw"><table><thead><tr><th>Date</th><th class="num">Amount</th><th>Reference</th><th>By</th></tr></thead><tbody>${pays.map(p => `<tr><td>${esc(poDate(p.paid_on))}</td><td class="num">${poMoney(p.amount)}</td><td>${esc(p.ref)}</td><td>${esc(p.by_name)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No payment yet.</p>'}
         <div class="trow grand"><span>Balance</span><b>${poMoney(bal)}</b></div></div>`}
@@ -111,15 +111,15 @@ async function poInvoice(id) {
   const mobNow = () => {
     const mi = $('#imob'); if (!mi || !match || (edit && mval('ikind') === 'advance')) return 0;
     const dflt = advPro(match.advance, match.adv_recovered, match.ordered, match.invoiced, numv(mval('itx')) + numv(mval('igs')));
-    return mi.value !== '' ? numv(mi.value) : (dflt || 0);
+    return dflt || 0;
   };
   const updNet = () => {
     if (!edit) return;
     const tx = numv(mval('itx')), gs = numv(mval('igs')), mi = $('#imob'), isAdv = mval('ikind') === 'advance';
-    if (mi) { const dflt = advPro(match.advance, match.adv_recovered, match.ordered, match.invoiced, tx + gs); mi.placeholder = 'auto ' + (dflt || 0).toFixed(2); const w = $('#iadvw'); if (w) w.style.display = isAdv ? 'none' : ''; }
+    if (mi) { const dflt = advPro(match.advance, match.adv_recovered, match.ordered, match.invoiced, tx + gs); mi.value = (dflt || 0).toFixed(2); const w = $('#iadvw'); if (w) w.style.display = isAdv ? 'none' : ''; }
     const n = $('#inet'); if (n) n.textContent = poMoney(tx + gs - mobNow());
   };
-  ['itx', 'igs', 'imob'].forEach(x => { const el = $('#' + x); if (el) el.oninput = updNet; });
+  ['itx', 'igs'].forEach(x => { const el = $('#' + x); if (el) el.oninput = updNet; });
   updNet();
   if (isNew && $('#ikind')) $('#ikind').onchange = e => { if (e.target.value === 'ra') go('#/po/invoice/newra-' + docId); else if (e.target.value === 'final') go('#/po/invoice/newfin-' + docId); else updNet(); };
   on3('ihand', async () => modal({ title: 'Send to Accounts', save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea><p class="mute">This records the handover date and who sent it. It does not move any money.</p>', onSave: async () => { await rpc('invoice_handover', { p_id: d.id, p_note: mval('hnote') || null }); toast('Sent to Accounts'); reload(); } }));
