@@ -58,6 +58,7 @@ async function poInvoice(id) {
   await poLoad();
   if (id.startsWith('newra-') || id.startsWith('newfin-')) return poInvoiceRA(id);
   const isNew = id.startsWith('new-'), docId = isNew ? id.slice(4) : null;
+  const preKind = isNew && window.POINV_KIND === 'advance' ? 'advance' : 'bill'; window.POINV_KIND = null;
   let d = null, pays = [];
   if (!isNew) {
     const [a, b] = await Promise.all([sb.from('po_invoices').select('*').eq('id', id).maybeSingle(), sb.from('po_payments').select('*').eq('invoice_id', id).order('at')]);
@@ -93,7 +94,7 @@ async function poInvoice(id) {
     ${!isNew && d.match_flag ? `<p class="err">3-way match flagged at submit: ${esc(d.match_flag)}</p>` : ''}
     <div class="pdgrid"><div>
       <div class="card"><div class="kv2"><div><label>Order</label><div class="ro"><b>${esc(base)}</b> ${doc ? esc(doc.doc_type) : ''}</div></div><div><label>Vendor</label><div class="ro">${esc(doc ? doc.vendor_name : '')}</div></div>
-        <div><label>Kind</label>${edit ? `<select id="ikind"><option value="bill" ${d && d.kind === 'bill' || isNew ? 'selected' : ''}>Bill (against receipt)</option><option value="advance" ${d && d.kind === 'advance' ? 'selected' : ''}>Advance</option>${isNew ? `${doc && doc.doc_type === 'WO' ? '<option value="ra">RA bill (running account)</option>' : ''}<option value="final">Final payment certificate</option>` : ''}</select>` : `<div class="ro">${d.kind === 'advance' ? 'Advance' : 'Bill'}</div>`}</div>
+        <div><label>Kind</label>${edit ? `<select id="ikind"><option value="bill" ${d && d.kind === 'bill' || (isNew && preKind === 'bill') ? 'selected' : ''}>Bill (against receipt)</option><option value="advance" ${d && d.kind === 'advance' || (isNew && preKind === 'advance') ? 'selected' : ''}>Advance</option>${isNew ? `${doc && doc.doc_type === 'WO' ? '<option value="ra">RA bill (running account)</option>' : ''}<option value="final">Final payment certificate</option>` : ''}</select>` : `<div class="ro">${d.kind === 'advance' ? 'Advance' : 'Bill'}</div>`}</div>
         <div><label>Invoice number</label>${edit ? `<input id="ino" value="${esc(d ? d.inv_no : '')}">` : `<div class="ro">${esc(d.inv_no)}</div>`}</div>
         <div><label>Invoice date</label>${edit ? `<input id="idt" type="date" value="${esc(d ? d.inv_date : new Date().toISOString().slice(0, 10))}">` : `<div class="ro">${esc(poDate(d.inv_date))}</div>`}</div>
         <div><label>Taxable amount</label>${edit ? `<input id="itx" type="number" min="0" step="any" value="${esc(d ? d.taxable : pre ? pre.tx : '')}">` : `<div class="ro">${poMoney(d.taxable)}</div>`}</div>

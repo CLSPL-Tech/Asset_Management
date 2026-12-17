@@ -378,7 +378,7 @@ async function poRfq(id) {
     const save = async () => rpc('rfq_save', { p_id: d.id, p_head: { title: mval('rftitle'), due_date: mval('rfdue'), notes: mval('rfnotes') }, p_vendors: RF.vendors,
       p_items: RF.items.map(i => ({ item_code: i.item_code || '', item_name: i.item_name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: numv(i.qty), gst: numv(i.gst) })) });
     on3('rfsave', async () => { await save(); toast('Saved'); reload(); });
-    on3('rfopen', async () => { await save(); await rpc('rfq_open', { p_id: d.id }); toast('Open for quotes'); reload(); });
+    on3('rfopen', async () => { await save(); await rpc('rfq_open', { p_id: d.id }); toast('Open for quotes. Emailing the vendors...'); reload(); rfAutoMail(d.id); });
   }
   const gather = () => RF.vendors.map(v => ({ v, quotes: [...document.querySelectorAll(`.qin[data-v="${v}"]`)].map(x => ({ item_id: x.dataset.i, rate: numv(x.value), negotiated: (document.querySelector(`.nin[data-v="${v}"][data-i="${x.dataset.i}"]`) || {}).value || '' })),
     info: Object.fromEntries([...document.querySelectorAll(`.vin[data-v="${v}"]`)].map(x => [x.dataset.f, x.value])) }));
@@ -387,9 +387,10 @@ async function poRfq(id) {
   on3('rfvqx', async () => { await rpc('rfq_vq_close', { p_rfq: d.id, p_closed: !d.vq_closed }); toast(d.vq_closed ? 'Vendor quote form reopened' : 'Vendor quote form closed'); reload(); });
   view.querySelectorAll('[data-vq]').forEach(b => { b.onclick = () => {
     const x = vqLast(b.dataset.vq); if (!x) return; const can = d.status === 'open' && proc && !x.accepted_at;
+    const prior = RF.vq.some(z => z.vendor_id === b.dataset.vq && z.version < x.version && z.accepted_at);
     const lines = x.lines || [], tot = lines.reduce((t, l) => { const it = RF.items.find(i => i.id === l.item_id); return t + (it ? numv(it.qty) * numv(l.rate) : 0); }, 0);
     modal({ title: vName(b.dataset.vq) + ' - online quote, version ' + x.version, wide: true, save: 'Use these rates', onSave: can ? async () => { await rpc('rfq_vq_accept', { p_rfq: d.id, p_vendor: b.dataset.vq }); toast('Rates taken into the comparison'); } : null, after: reload,
-      body: `<p class="mute">Sent ${esc(fmtWhen(x.submitted_at))}${x.accepted_at ? '. Already taken into the comparison.' : '.'}${can ? ' Using these rates replaces the rates now entered for this vendor, and clears any negotiated rate.' : ''}</p>
+      body: `<p class="mute">Sent ${esc(fmtWhen(x.submitted_at))}${x.accepted_at ? '. Already taken into the comparison.' : '.'}${can ? (prior ? ' This is a revised quote. Using it puts these rates in as the negotiated rates and keeps the quoted rates already taken in.' : ' Using these rates replaces the rates now entered for this vendor, and clears any negotiated rate.') : ''}</p>
         <div class="tw"><table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Days</th><th>Note</th></tr></thead><tbody>${RF.items.map(it => { const l = lines.find(z => z.item_id === it.id); return `<tr><td>${esc(it.item_name)}</td><td class="num">${esc(numv(it.qty))}</td><td class="num">${l ? poMoney(l.rate) : '-'}</td><td class="num">${l && l.lead_days != null ? esc(l.lead_days) : ''}</td><td>${l ? esc(l.note) : ''}</td></tr>`; }).join('')}
         <tr><td colspan="2" class="num"><b>Total before GST</b></td><td class="num"><b>${poMoney(tot)}</b></td><td colspan="2"></td></tr></tbody></table></div>
         <p class="mute">${[x.quote_date ? 'Quote date ' + poDate(x.quote_date) : '', x.contact ? 'Contact ' + x.contact : '', x.quote_ref ? 'Ref ' + x.quote_ref : '', x.payment_terms ? 'Payment ' + x.payment_terms : '', x.validity_days != null ? 'Valid ' + x.validity_days + ' days' : '', x.remarks ? 'Remarks: ' + x.remarks : ''].filter(Boolean).map(esc).join(' | ')}</p>` });
@@ -406,4 +407,59 @@ async function poRfq(id) {
   on3('rfpo', async () => modal({ title: 'Create the order', body: '<label>Type</label><select id="rpt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select><p class="mute">A draft is created for the awarded vendor with the quoted rates.</p>', save: 'Create draft',
     onSave: async () => { go('#/po/doc/' + await rpc('rfq_create_po', { p_id: d.id, p_type: mval('rpt') })); } }));
   flowRender('rfq', d.id, reload).catch(() => { }); evRender('rfq', d.id);
+}
+
+/* ---------- Automatic RFQ email (needs the send-rfq-email function, see SETUP.md) ---------- */
+async function rfAutoMail(rfqId) {
+  const sh = (t, bad) => toast(t, bad);
+  try {
+    const { data, error } = await sb.functions.invoke('send-rfq-email', { body: { action: 'rfq', rfq: rfqId, base: location.origin + location.pathname.replace(/[^/]*$/, '') } });
+    if (error) { sh('The RFQ is open, but the emails were not sent: the email function is not available. Use the Email buttons, or see SETUP.md.', true); return; }
+    if (!data || data.ok === false) { sh('The RFQ is open, but the emails were not sent: ' + String((data && data.error) || 'unknown error').replace(/\.+$/, '') + '. Use the Email buttons.', true); return; }
+    if (data.skipped) { sh('The RFQ is open. Automatic email is not set up for ' + (data.mode === 'live' ? 'Live' : 'Test') + ' in PO settings, so use the Email buttons.'); return; }
+    const n = (data.sent || []).length, bad = (data.failed || []).length + (data.noMail || []).length;
+    const msg = (n ? 'Emailed ' + n + ' vendor' + (n === 1 ? '' : 's') + (data.mode === 'test' ? ' (Test mode: sent to the test inbox ' + data.inbox + ')' : '') + '.' : 'No email was sent.');
+    if (!bad) { sh(msg); return; }
+    modal({ title: 'Vendor emails', body: `<p>${esc(msg)}</p>${(data.failed || []).length ? '<p class="err" style="display:block">Failed:</p><ul>' + data.failed.map(f => `<li>${esc(f.name)}: ${esc(f.reason)}</li>`).join('') + '</ul>' : ''}${(data.noMail || []).length ? '<p class="err" style="display:block">No email address (add it in Masters, Vendors):</p><ul>' + data.noMail.map(x => `<li>${esc(x)}</li>`).join('') + '</ul>' : ''}<p class="mute">You can use the Email button next to a vendor to send it by hand.</p>` });
+  } catch (e) { sh('The RFQ is open, but the emails were not sent: ' + ((e && e.message) || e), true); }
+}
+
+/* ---------- PO settings card: email sending (Test and Live accounts) ---------- */
+async function poEmailCard(box, can_) {
+  const s = PO.settings, mode = s.email_mode === 'live' ? 'live' : 'test';
+  let st = { test: false, live: false };
+  try { st = await rpc('email_pass_status'); } catch (e) { /* not run yet */ }
+  const acct = (k, title, extra) => `<h4>${title}</h4><label>Sender name</label><input id="em_${k}_n" value="${esc(s['email_' + k + '_name'] || '')}" ${can_ ? '' : 'disabled'} placeholder="Curated Living Solutions Procurement">
+    <label>Sender address (Gmail or Google Workspace)</label><input id="em_${k}_f" value="${esc(s['email_' + k + '_from'] || '')}" ${can_ ? '' : 'disabled'} placeholder="procurement@yourcompany.com">
+    ${extra}<label>App password ${st[k] ? '<b>(saved)</b>' : '<b>(not saved)</b>'}</label><input id="em_${k}_p" type="password" autocomplete="new-password" ${can_ ? '' : 'disabled'} placeholder="${st[k] ? 'Type a new one only to replace it' : '16-letter app password from Google'}">`;
+  box.innerHTML = `<h3 style="margin-top:0">Email sending (RFQ emails to vendors)</h3>
+    <p class="mute">When an RFQ is opened for quotes, each invited vendor is emailed from the account below, with their own quote link. Test mode sends every email to the test inbox only, with [TEST] in the subject. Live mode sends to the vendors.</p>
+    <label>Mode in use</label><select id="em_mode" ${can_ ? '' : 'disabled'}><option value="test" ${mode === 'test' ? 'selected' : ''}>Test: send to the test inbox only</option><option value="live" ${mode === 'live' ? 'selected' : ''}>Live: send to the vendors</option></select>
+    ${acct('test', 'Test account', `<label>Test inbox (where Test mode emails go)</label><input id="em_test_i" value="${esc(s.email_test_inbox || '')}" ${can_ ? '' : 'disabled'} placeholder="you@yourcompany.com">`)}
+    ${acct('live', 'Live account', '')}
+    ${can_ ? '<p><button class="btn" id="em_save">Save</button></p>' : '<p class="mute">Only an admin can change these.</p>'}
+    ${can_ ? `<h4>Check an account</h4><p class="mute">Save first, then send one message to an address you choose.</p><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="em_tw"><option value="test">Test account</option><option value="live">Live account</option></select><input id="em_tt" placeholder="Send the check message to" style="flex:1;min-width:200px"><button class="btn sec" id="em_tb">Send test email</button></div>
+    <h4>How to get an app password</h4><p class="mute">Sign in to the Google account you send from. Turn on 2-step verification (Google Account, Security). Then open Google Account, Security, App passwords, create one named "Procurement", and paste the 16 letters above. The password is stored encrypted and is never shown again. Sending also needs the send-rfq-email function (see SETUP.md).</p>` : ''}`;
+  const sv = $('#em_save'); if (sv) sv.onclick = async () => {
+    try {
+      const nm = mval('em_mode');
+      if (nm === 'live' && mode !== 'live' && !(await confirmBox('Live mode sends real emails to your vendors when an RFQ is opened. Switch to Live?', 'Switch to Live'))) return;
+      const bad = x => x && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x);
+      const tf = mval('em_test_f').trim(), lf = mval('em_live_f').trim(), ti = mval('em_test_i').trim();
+      if (bad(tf) || bad(lf) || bad(ti)) throw new Error('One of the email addresses is not valid.');
+      const { error } = await sb.from('po_settings').upsert([{ key: 'email_mode', value: nm }, { key: 'email_test_name', value: mval('em_test_n').trim() }, { key: 'email_test_from', value: tf }, { key: 'email_test_inbox', value: ti },
+        { key: 'email_live_name', value: mval('em_live_n').trim() }, { key: 'email_live_from', value: lf }]); if (error) throw error;
+      for (const k of ['test', 'live']) { const p = mval('em_' + k + '_p'); if (p && p.trim()) await rpc('email_pass_set', { p_which: k, p_pass: p }); }
+      await poLoad(true); toast('Saved'); poEmailCard(box, can_).catch(fail);
+    } catch (e) { fail(e); }
+  };
+  const tb = $('#em_tb'); if (tb) tb.onclick = async () => {
+    tb.disabled = true;
+    try {
+      const { data, error } = await sb.functions.invoke('send-rfq-email', { body: { action: 'test', which: mval('em_tw'), to: mval('em_tt').trim() } });
+      if (error) throw new Error('The send-rfq-email function is not available yet. See SETUP.md.');
+      if (!data || !data.ok) throw new Error((data && data.error) || 'Sending failed.');
+      toast('Test message sent. Check the inbox.');
+    } catch (e) { fail(e); } finally { tb.disabled = false; }
+  };
 }

@@ -278,11 +278,13 @@ function poSettingsMaster(box) {
     <div class="card" style="max-width:560px"><h3 style="margin-top:0">Vendor quote form</h3><p class="mute">Lets invited vendors enter their quotation on a private web page, opened from a link in the RFQ2 email. Each link works for one vendor and one RFQ only. It stops working when the RFQ is no longer open, past its due date, or when you close the form on the RFQ.</p>
     <select id="vf1" ${can_ ? '' : 'disabled'}><option value="on" ${s.vendor_form !== 'off' ? 'selected' : ''}>On</option><option value="off" ${s.vendor_form === 'off' ? 'selected' : ''}>Off: vendor links stop working</option></select>
     ${can_ ? '<button class="btn" id="vfsave">Save</button>' : ''}</div>
+    <div class="card" style="max-width:760px" id="emailcard"></div>
     <div class="card" style="max-width:760px" id="apicard"></div>`;
   const vfs = $('#vfsave'); if (vfs) vfs.onclick = async () => {
     const { error } = await sb.from('po_settings').upsert([{ key: 'vendor_form', value: mval('vf1') }]); if (error) return fail(error);
     await poLoad(true); toast('Saved');
   };
+  poEmailCard($('#emailcard'), can_).catch(fail);
   poApiCard($('#apicard'), can_);
   const bcs = $('#bcsave'); if (bcs) bcs.onclick = async () => {
     const { error } = await sb.from('po_settings').upsert([{ key: 'budget_control', value: mval('bc1') }]); if (error) return fail(error);
