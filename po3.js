@@ -5,7 +5,7 @@ const STEP_LABEL = { indent: 'Indent', award: 'Quotation award', po: 'PO / WO', 
 const ENT_LABEL = { indent: 'Indent', rfq: 'RFQ', po: 'PO / WO', receipt: 'Receipt', invoice: 'Invoice', install: 'Install', discard: 'Discard', vendor: 'Vendor' };
 const ENT_ROUTE = { indent: '#/po/indent/', rfq: '#/po/rfq/', po: '#/po/doc/', receipt: '#/po/receipt/', invoice: '#/po/invoice/', install: '#/po/install/', discard: '#/po/discard/', vendor: '#/po/vendor/' };
 const WFSTAT = { draft: 'Draft', submitted: 'Awaiting approval', approved: 'Approved', issued: 'Issued', void: 'Void', sourcing: 'Sourcing', ordered: 'Ordered', cancelled: 'Cancelled',
-  open: 'Open', awarded: 'Awarded', part_paid: 'Part paid', paid: 'Paid', pending: 'Pending', rejected: 'Rejected' };
+  open: 'Open', awarded: 'Awarded', sent: 'Sent to Accounts', part_paid: 'Part paid', paid: 'Paid', pending: 'Pending', rejected: 'Rejected' };
 const wfBadge = s => `<span class="badge wf-${esc(s)}">${esc(WFSTAT[s] || s)}</span>`;
 const wfStepper = (steps, cur) => { const i = steps.findIndex(s => s[0] === cur); return `<div class="stepper">${steps.map((s, n) => `<span class="stp ${n < i ? 'done' : n === i ? 'now' : ''}">${n + 1}. ${esc(s[1])}</span>`).join('<i></i>')}</div>`; };
 const fmtWhen = d => d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -66,17 +66,18 @@ async function wfList(o) {
     const list = rows.filter(r => (st.s === 'all' || (st.s === 'open' ? isOpen(r) : r.status === st.s)) && (!o.pass || o.pass(r, st)) && (!q || o.cols.some(c => String(c[1](r)).toLowerCase().includes(q))));
     const defStats = l => { const keys = o.statuses.filter(s => !['cancelled', 'void'].includes(s)).slice(0, 4), n = s => l.filter(r => r.status === s).length, val = o.val ? l.reduce((t, r) => t + numv(o.val(r)), 0) : null;
       return `<div class="stats"><div class="stat"><b>${l.length}</b><span>${esc(o.unit || 'Shown')}</span></div>${val == null ? '' : `<div class="stat"><b>${poShort(val)}</b><span>${esc(o.valLabel || 'Value')}</span></div>`}${keys.map(s => `<div class="stat"><b>${n(s)}</b><span>${esc(WFSTAT[s] || s)}</span></div>`).join('')}</div>`; };
-    $('#wlb').innerHTML = (o.stats ? o.stats(list) : defStats(list)) + (list.length ? `<div class="tw"><table><thead><tr>${o.cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="clk" data-id="${r.id}">${o.cols.map(c => `<td class="${c[2] || ''}">${c[3] ? c[1](r) : esc(c[1](r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${esc(o.empty || 'Nothing here.')}</p>`);
+    $('#wlb').innerHTML = (o.stats ? o.stats(list) : defStats(list)) + (list.length ? `<div class="tw"><table><thead><tr>${o.sel ? '<th></th>' : ''}${o.cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="clk" data-id="${r.id}">${o.sel ? `<td>${o.sel(r) ? `<input type="checkbox" data-sel="${r.id}" ${(WL.picked || {})[r.id] ? 'checked' : ''}>` : ''}</td>` : ''}${o.cols.map(c => `<td class="${c[2] || ''}">${c[3] ? c[1](r) : esc(c[1](r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${esc(o.empty || 'Nothing here.')}</p>`);
     document.querySelectorAll('#wlc .chip').forEach(c => c.classList.toggle('on', c.dataset.s === st.s));
   };
   const chips = [['all', 'All'], ['open', 'Open'], ...o.statuses.filter(s => s !== 'open' && s !== 'all').map(s => [s, WFSTAT[s] || s])];
-  view.innerHTML = `${pageHead(o.title, o.newBtn && !(wm && perm(wm, 'c') === 0) ? `<button class="btn" id="wlnew">${esc(o.newBtn)}</button>` : '')}${o.hint ? `<p class="mute">${esc(o.hint)}</p>` : ''}
+  view.innerHTML = `${pageHead(o.title, (o.head || '') + (o.newBtn && !(wm && perm(wm, 'c') === 0) ? `<button class="btn" id="wlnew">${esc(o.newBtn)}</button>` : ''))}${o.hint ? `<p class="mute">${esc(o.hint)}</p>` : ''}
     <div class="filters"><input id="wlq" placeholder="Search" value="${esc(st.q)}">${o.bar ? o.bar(st, rows) : ''}</div>
     <div class="chips" id="wlc">${chips.map(c => `<button class="chip" data-s="${c[0]}">${esc(c[1])} <small>${cnt(c[0])}</small></button>`).join('')}</div><div id="wlb"></div>`;
   $('#wlq').oninput = e => { st.q = e.target.value; draw(); };
   view.querySelectorAll('[data-xf]').forEach(el => { el.onchange = () => { st[el.dataset.xf] = el.value; draw(); }; });
   $('#wlc').onclick = e => { const c = e.target.closest('.chip'); if (c) { st.s = c.dataset.s; draw(); } };
-  $('#wlb').onclick = e => { const tr = e.target.closest('tr.clk'); if (tr) go(o.route + tr.dataset.id); };
+  $('#wlb').onclick = e => { const cb = e.target.closest('[data-sel]'); if (cb) { (WL.picked || (WL.picked = {}))[cb.dataset.sel] = cb.checked; return; } const tr = e.target.closest('tr.clk'); if (tr) go(o.route + tr.dataset.id); };
+  if (o.onInit) o.onInit(rows);
   if (o.newBtn) $('#wlnew').onclick = o.onNew;
   draw();
 }
@@ -436,6 +437,7 @@ async function poEmailCard(box, can_) {
   box.innerHTML = `<h3 style="margin-top:0">Email sending (RFQ emails to vendors)</h3>
     <p class="mute">This account sends two kinds of email. When an RFQ is opened for quotes, each invited vendor gets their own quote link. When something needs approval, the approvers of the current level get a link to approve, reject or ask a question without logging in. Test mode sends every email to the test inbox only, with [TEST] in the subject. Live mode sends to the vendors.</p>
     <label>App address (used in the approval email links)</label><input id="em_url" value="${esc(s.app_url || '')}" ${can_ ? '' : 'disabled'} placeholder="https://yourname.github.io/Asset_Management/">
+    <label>Accounts team email (gets the payment link when bills are sent to Accounts)</label><input id="em_acc" value="${esc(s.accounts_email || '')}" ${can_ ? '' : 'disabled'} placeholder="accounts@yourcompany.com">
     <label>Mode in use</label><select id="em_mode" ${can_ ? '' : 'disabled'}><option value="test" ${mode === 'test' ? 'selected' : ''}>Test: send to the test inbox only</option><option value="live" ${mode === 'live' ? 'selected' : ''}>Live: send to the vendors</option></select>
     ${acct('test', 'Test account', `<label>Test inbox (where Test mode emails go)</label><input id="em_test_i" value="${esc(s.email_test_inbox || '')}" ${can_ ? '' : 'disabled'} placeholder="you@yourcompany.com">`)}
     ${acct('live', 'Live account', '')}
@@ -447,10 +449,10 @@ async function poEmailCard(box, can_) {
       const nm = mval('em_mode');
       if (nm === 'live' && mode !== 'live' && !(await confirmBox('Live mode sends real emails to your vendors when an RFQ is opened. Switch to Live?', 'Switch to Live'))) return;
       const bad = x => x && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x);
-      const tf = mval('em_test_f').trim(), lf = mval('em_live_f').trim(), ti = mval('em_test_i').trim();
-      if (bad(tf) || bad(lf) || bad(ti)) throw new Error('One of the email addresses is not valid.');
+      const tf = mval('em_test_f').trim(), lf = mval('em_live_f').trim(), ti = mval('em_test_i').trim(); const ac = mval('em_acc').trim();
+      if (bad(tf) || bad(lf) || bad(ti) || bad(ac)) throw new Error('One of the email addresses is not valid.');
       if (mval('em_url').trim() && !/^https:\/\//.test(mval('em_url').trim())) throw new Error('The app address must start with https://');
-      const { error } = await sb.from('po_settings').upsert([{ key: 'email_mode', value: nm }, { key: 'app_url', value: mval('em_url').trim() }, { key: 'email_test_name', value: mval('em_test_n').trim() }, { key: 'email_test_from', value: tf }, { key: 'email_test_inbox', value: ti },
+      const { error } = await sb.from('po_settings').upsert([{ key: 'email_mode', value: nm }, { key: 'app_url', value: mval('em_url').trim() }, { key: 'accounts_email', value: ac }, { key: 'email_test_name', value: mval('em_test_n').trim() }, { key: 'email_test_from', value: tf }, { key: 'email_test_inbox', value: ti },
         { key: 'email_live_name', value: mval('em_live_n').trim() }, { key: 'email_live_from', value: lf }]); if (error) throw error;
       for (const k of ['test', 'live']) { const p = mval('em_' + k + '_p'); if (p && p.trim()) await rpc('email_pass_set', { p_which: k, p_pass: p }); }
       await poLoad(true); toast('Saved'); poEmailCard(box, can_).catch(fail);

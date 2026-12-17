@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Payment details</title>
+<script src="config.js"></script>
+<style>
+  :root { --bg:#FAF5EE; --ink:#1B1B1B; --mute:#6B6B6B; --line:#E8DCCB; --acc:#B4532E; --card:#fff; --ok:#1f7a3a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { background:#111; color:#fff; padding:14px 20px; border-bottom:3px solid var(--acc); letter-spacing:.1em; font-size:13px; }
+  main { max-width:860px; margin:0 auto; padding:18px 14px 60px; }
+  h1 { font-family:Georgia, serif; font-size:24px; margin:6px 0 2px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:14px 0; }
+  .mute { color:var(--mute); font-size:13.5px; }
+  .bill { border-top:1px solid var(--line); padding:12px 0; } .bill:first-child { border-top:0; }
+  .bill h3 { margin:0 0 2px; font-size:15px; }
+  .g { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px 12px; margin-top:8px; }
+  label { display:block; font-size:12.5px; color:var(--mute); margin-bottom:2px; }
+  input { width:100%; font:inherit; padding:8px 9px; border:1px solid #cfc3b0; border-radius:7px; background:#fff; color:var(--ink); }
+  input:focus { outline:2px solid var(--acc); border-color:var(--acc); }
+  button { font:inherit; border:0; border-radius:8px; padding:11px 22px; cursor:pointer; font-weight:600; color:#fff; background:var(--ok); }
+  button[disabled] { opacity:.6; cursor:default; }
+  .err { background:#fdecec; color:#8a1f1f; border:1px solid #f3c2c2; padding:9px 12px; border-radius:8px; margin:12px 0; }
+  .center { text-align:center; padding:36px 10px; }
+  .tot { font-weight:700; font-size:18px; }
+</style>
+</head>
+<body>
+<header>CURATED LIVING SOLUTIONS &nbsp;|&nbsp; PAYMENT DETAILS</header>
+<main id="app"><p class="mute">Loading...</p></main>
+<script>
+(function () {
+  var C = window.APP_CONFIG || {}, app = document.getElementById('app'), D = null;
+  var token = new URLSearchParams(location.search).get('t') || '';
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var money = function (v) { return 'Rs. ' + (Math.round((parseFloat(v) || 0) * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  var kindName = function (r) { return r.kind === 'ra' ? 'RA bill ' + (r.ra_no || '') : r.kind === 'final' ? 'Final certificate' : r.kind === 'advance' ? 'Advance' : 'Bill'; };
+  function call(fn, body) {
+    return fetch(C.SUPABASE_URL + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { 'apikey': C.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) { throw new Error((j && j.message) || 'Something went wrong. Please try again.'); } return j; }); });
+  }
+  function message(title, text) { app.innerHTML = '<div class="card center"><h1>' + esc(title) + '</h1><p class="mute">' + esc(text) + '</p></div>'; }
+  var today = new Date().toISOString().slice(0, 10);
+  function render() {
+    var total = (D.lines || []).reduce(function (s, l) { return s + (parseFloat(l.due) || 0); }, 0);
+    app.innerHTML = '<h1>Payment details</h1><p class="mute">Sent by ' + esc(D.sent_by || 'Procurement') + '. Enter what you paid, the UTR number and the date for each bill. Leave a bill empty if it was not paid. You can submit only once.</p>' +
+      (D.note ? '<div class="card"><b>Note:</b> ' + esc(D.note) + '</div>' : '') +
+      '<div class="card">' + (D.lines || []).map(function (l, i) {
+        return '<div class="bill" data-i="' + i + '"><h3>' + esc(l.vendor || '-') + ' &nbsp;<span class="mute">' + esc(kindName(l) + ' ' + (l.inv_no || l.base_no || '')) + '</span></h3>' +
+          '<div class="mute">' + esc(l.project || '') + ' | Bill total ' + esc(money(l.total)) + ' | <b>Due ' + esc(money(l.due)) + '</b></div>' +
+          '<div class="g"><div><label>Amount paid</label><input type="number" min="0" step="any" class="a" placeholder="' + esc(parseFloat(l.due).toFixed(2)) + '"></div>' +
+          '<div><label>UTR number</label><input class="u" autocomplete="off"></div>' +
+          '<div><label>Payment date</label><input type="date" class="d" max="' + today + '" value="' + today + '"></div></div></div>';
+      }).join('') + '</div><p class="tot">Total due: ' + esc(money(total)) + '</p><div id="err"></div><p><button id="go">Submit</button></p>';
+    document.getElementById('go').onclick = submit;
+  }
+  function submit() {
+    var err = document.getElementById('err'), rows = [], bad = '';
+    err.innerHTML = '';
+    [].forEach.call(document.querySelectorAll('.bill'), function (b) {
+      var l = D.lines[parseInt(b.getAttribute('data-i'), 10)], a = b.querySelector('.a').value, u = b.querySelector('.u').value.trim(), d = b.querySelector('.d').value;
+      if (!a && !u) return;
+      var n = parseFloat(a);
+      if (!(n > 0)) { bad = 'Enter the amount paid for ' + (l.inv_no || l.base_no) + '.'; return; }
+      if (n > parseFloat(l.due) + 0.005) { bad = 'The amount for ' + (l.inv_no || l.base_no) + ' is more than its due ' + money(l.due) + '.'; return; }
+      if (!u) { bad = 'Enter the UTR number for ' + (l.inv_no || l.base_no) + '.'; return; }
+      if (!d) { bad = 'Enter the payment date for ' + (l.inv_no || l.base_no) + '.'; return; }
+      rows.push({ invoice_id: l.invoice_id, amount: n, utr: u, date: d });
+    });
+    if (bad) { err.innerHTML = '<div class="err">' + esc(bad) + '</div>'; return; }
+    if (!rows.length) { err.innerHTML = '<div class="err">Enter the payment details for at least one bill.</div>'; return; }
+    var sum = rows.reduce(function (s, r) { return s + r.amount; }, 0);
+    if (!window.confirm('Submit ' + rows.length + ' payment' + (rows.length === 1 ? '' : 's') + ' totalling ' + money(sum) + '? You cannot change it afterwards.')) return;
+    document.getElementById('go').disabled = true;
+    call('acc_batch_submit', { p_token: token, p_rows: rows }).then(function () {
+      message('Thank you', 'The payment details were saved and are now shown in the procurement system. This link no longer works.');
+    }).catch(function (e) { document.getElementById('go').disabled = false; err.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
+  }
+  if (!token) { message('Link not valid', 'This link is incomplete. Please use the link in your email.'); return; }
+  call('acc_batch_view', { p_token: token }).then(function (d) {
+    D = d;
+    if (d.state === 'invalid') return message('Link not valid', 'This link was not recognised. Please use the link in your email.');
+    if (d.state === 'done') return message('Already submitted', 'The payment details for this link were already submitted. Thank you.');
+    render();
+  }).catch(function (e) { message('Something went wrong', e.message); });
+})();
+</script>
+</body>
+</html>

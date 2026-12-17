@@ -40,10 +40,43 @@ async function poReceipt(id) {
 }
 
 /* ---------- Invoice and payment ---------- */
+/* Send bills to Accounts: one private no-login link for the batch, emailed to the Accounts team. */
+async function accSend(ids, after) {
+  if (!ids.length) throw new Error('Tick the bills to send.');
+  modal({ title: `Send ${ids.length} bill${ids.length === 1 ? '' : 's'} to Accounts`, save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea><p class="mute">Accounts gets an email with a private link. They enter the amount paid, the UTR number and the date once, and the payment shows here. The link needs no login and stops working after it is submitted.</p>',
+    onSave: async () => {
+      const b = await rpc('acc_batch_create', { p_ids: ids, p_note: mval('hnote') || null });
+      WL.picked = {};
+      const base = location.href.replace(/[#?].*$/, '').replace(/[^\/]*$/, '');
+      let msg = 'Sent to Accounts';
+      try {
+        const { data, error } = await sb.functions.invoke('send-accounts-email', { body: { action: 'batch', batch: b.id, base } });
+        if (error) throw new Error('The send-accounts-email function is not available yet. See SETUP.md.');
+        if (!data || !data.ok) throw new Error((data && data.error) || 'The email was not sent.');
+        msg = data.skipped ? (data.need === 'accounts_email' ? 'Recorded. No email sent: set the Accounts email in App settings, Email.' : 'Recorded. No email sent: finish the email set-up in App settings.') : (data.mode === 'test' ? 'Sent to the test inbox.' : 'Emailed to Accounts.');
+      } catch (e) { msg = 'Recorded, but the email failed: ' + e.message; }
+      toast(msg);
+    }, after: () => { if (after) after(); } });
+}
+/* shows the open Accounts link of a bill (if any) with a copy button */
+async function accLinkNote(d, host) {
+  if (!d || !poCan('procurement', 'admin') || !['approved', 'part_paid'].includes(d.status) || !d.handed_at) return;
+  const t = await rpc('acc_link_for', { p_invoice: d.id }); if (!t) return;
+  const link = location.href.replace(/[#?].*$/, '').replace(/[^\/]*$/, '') + 'accounts.html?t=' + t;
+  const el = document.createElement('p'); el.className = 'mute'; el.innerHTML = 'Waiting for Accounts. <a href="#" id="acopy">Copy their link</a> (works once).';
+  (host || view).insertBefore(el, (host || view).children[1] || null);
+  $('#acopy').onclick = async e => { e.preventDefault(); try { await navigator.clipboard.writeText(link); toast('Link copied'); } catch (x) { prompt('Copy this link', link); } };
+}
 async function poInvoices() {
-  return wfList({ key: 'invoice', title: 'Pay (invoices and payments)', hint: 'Book a supplier bill or an advance against an issued PO / WO. The 3-way match compares ordered, received and invoiced values; a mismatch is flagged to the approver, not blocked.', table: 'po_invoices',
-    open: ['draft', 'submitted', 'approved', 'part_paid'], statuses: ['draft', 'submitted', 'approved', 'part_paid', 'paid'], route: '#/po/invoice/', unit: 'Invoices shown', val: r => r.total, valLabel: 'Total billed', newBtn: '+ New invoice', empty: 'No invoices yet.',
-    cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : r.kind === 'ra' ? 'RA bill ' + (r.ra_no || '') : r.kind === 'final' ? 'Final certificate' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'], ['Match', r => r.match_flag ? '<span class="badge po-void" title="3-way match mismatch">Mismatch</span>' : '', '', 1], ['Accounts', r => r.handed_at ? 'Sent' : (['approved', 'part_paid', 'paid'].includes(r.status) ? '<span class="mute">not sent</span>' : '')], ['Status', r => wfBadge(r.status), '', 1]],
+  const canSend = poCan('procurement', 'admin') && perm('handover', 'c') !== 0;
+  return wfList({ key: 'invoice', title: 'Pay (invoices and payments)', hint: 'Book a supplier bill or an advance against an issued PO / WO. Approved bills are sent to Accounts with one private link; Accounts enters the UTR number and amount, and it shows here. You can also record a payment yourself. The 3-way match compares ordered, received and invoiced values; a mismatch is flagged to the approver, not blocked.', table: 'po_invoices',
+    map: r => (r.status === 'approved' && r.handed_at ? Object.assign({}, r, { status: 'sent' }) : r),
+    open: ['draft', 'submitted', 'approved', 'sent', 'part_paid'], statuses: ['draft', 'submitted', 'approved', 'sent', 'part_paid', 'paid'], route: '#/po/invoice/', unit: 'Invoices shown', val: r => r.total, valLabel: 'Total billed', newBtn: '+ New invoice', empty: 'No invoices yet.',
+    head: canSend ? '<button class="btn sec" id="accsend">Send selected to Accounts</button>' : '',
+    sel: r => canSend && (r.status === 'approved' || r.status === 'sent' || r.status === 'part_paid'),
+    onInit: () => { const b = $('#accsend'); if (b) b.onclick = async () => { try { await accSend(Object.keys(WL.picked || {}).filter(k => WL.picked[k]), () => poInvoices().catch(fail)); } catch (e) { fail(e); } }; },
+    cols: [['Invoice', r => `<b>${esc(r.inv_no)}</b>`, 'nw', 1], ['Order', r => r.base_no, 'nw'], ['Kind', r => r.kind === 'advance' ? 'Advance' : r.kind === 'ra' ? 'RA bill ' + (r.ra_no || '') : r.kind === 'final' ? 'Final certificate' : 'Bill'], ['Date', r => poDate(r.inv_date), 'nw'], ['Total', r => poMoney0(r.total), 'num'],
+    ['Status', r => wfBadge(r.status), '', 1]],
     onNew: () => docPick('Invoice against which order?', async id => { go('#/po/invoice/new-' + id); }) });
 }
 // advance recovery default: pro-rata to the order value, the last bill takes what is left (same rule as the database)
@@ -85,7 +118,7 @@ async function poInvoice(id) {
   const advOn = !!match && numv(match.advance) > 0 && (isNew || d.kind !== 'advance') && (edit || numv(d.mobil_amt) > 0);
   const acts = [];
   if (edit) acts.push(`<button class="btn sec" id="isave">Save</button>${isNew ? '' : '<button class="btn" id="isub">Submit for approval</button>'}`);
-  if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid', 'paid'].includes(d.status) && !d.handed_at) acts.push('<button class="btn sec" id="ihand">Send to Accounts</button>');
+  if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push(`<button class="btn sec" id="ihand">${d.status === 'part_paid' ? 'Send link for balance' : d.handed_at ? 'Send to Accounts again' : 'Send to Accounts'}</button>`);
   if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push('<button class="btn" id="ipay">Record payment</button>');
   view.innerHTML = `<p class="crumbs"><a id="icr">Invoices</a> / ${isNew ? 'New' : esc(d.inv_no)}</p>${pageHead(isNew ? 'New invoice' : `${esc(d.inv_no)} ${wfBadge(d.status)}`, acts.join(''))}
     ${isNew ? '' : wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved'], ['part_paid', 'Part paid'], ['paid', 'Paid']], d.status)}
@@ -123,13 +156,13 @@ async function poInvoice(id) {
   ['itx', 'igs'].forEach(x => { const el = $('#' + x); if (el) el.oninput = updNet; });
   updNet();
   if (isNew && $('#ikind')) $('#ikind').onchange = e => { if (e.target.value === 'ra') go('#/po/invoice/newra-' + docId); else if (e.target.value === 'final') go('#/po/invoice/newfin-' + docId); else updNet(); };
-  on3('ihand', async () => modal({ title: 'Send to Accounts', save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea><p class="mute">This records the handover date and who sent it. It does not move any money.</p>', onSave: async () => { await rpc('invoice_handover', { p_id: d.id, p_note: mval('hnote') || null }); toast('Sent to Accounts'); reload(); } }));
+  on3('ihand', async () => accSend([d.id], reload));
   const head = () => ({ kind: mval('ikind'), inv_no: mval('ino'), inv_date: mval('idt'), taxable: numv(mval('itx')), gst: numv(mval('igs')), note: mval('inote'), mobil_amt: mobNow() });
   on3('isave', async () => { const nid = await rpc('invoice_save', { p_id: isNew ? null : d.id, p_doc: isNew ? docId : d.document_id, p_head: head() }); toast('Saved'); if (isNew) go('#/po/invoice/' + nid); else reload(); });
   on3('isub', async () => { await rpc('invoice_save', { p_id: d.id, p_doc: d.document_id, p_head: head() }); toast(submitMsg(await rpc('invoice_submit', { p_id: d.id }))); reload(); });
   on3('ipay', async () => modal({ title: 'Record payment', body: `<p class="mute">Balance: ${poMoney(bal)}</p><label>Amount</label><input id="pam" type="number" min="0" step="any" value="${bal > 0 ? bal.toFixed(2) : ''}"><label>Date</label><input id="pdt" type="date" value="${new Date().toISOString().slice(0, 10)}"><label>Reference (UTR / cheque no)</label><input id="pref">`, save: 'Record',
     onSave: async () => { await rpc('invoice_pay', { p_id: d.id, p_amount: numv(mval('pam')), p_date: mval('pdt') || null, p_ref: mval('pref') }); }, after: () => { toast('Payment recorded'); reload(); } }));
-  if (!isNew) { flowRender('invoice', d.id, reload).catch(() => { }); evRender('invoice', d.id); poFilesBox('invoice', d.id, true); }
+  if (!isNew) { flowRender('invoice', d.id, reload).catch(() => { }); evRender('invoice', d.id); poFilesBox('invoice', d.id, true); accLinkNote(d).catch(() => { }); }
 }
 
 /* ---------- Install ---------- */
@@ -176,12 +209,17 @@ async function poInstall(id) {
 /* ---------- Discard ---------- */
 const DIS_METHOD = { scrap: 'Scrap', sold: 'Sold', donated: 'Donated', lost: 'Lost', beyond_repair: 'Beyond repair' };
 async function poDiscards() {
-  return wfList({ key: 'discard', title: 'Discard (write-off)', hint: 'Take an asset out of service with a reason and approval. The asset is deactivated with its full history kept, never deleted.', table: 'po_discards', select: '*, assets(tag_no,item_type,property_id)',
+  return wfList({ key: 'discard', title: 'Discard (write-off)', hint: 'Take an asset out of service, or write off stock, with a reason and approval. An asset is deactivated with its full history kept, never deleted. Written-off stock leaves the inventory.', table: 'po_discards', select: '*, assets(tag_no,item_type,property_id)',
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/discard/', newBtn: '+ New discard', empty: 'No discards yet.',
-    cols: [['Number', r => `<b>${esc(r.discard_no)}</b>`, 'nw', 1], ['Asset', r => r.assets ? `${tagOf(r.assets)} ${r.assets.item_type}` : '-'], ['Project', r => r.assets ? propName(r.assets.property_id) : ''], ['Method', r => DIS_METHOD[r.method] || r.method], ['Recovery', r => poMoney0(r.recovery_value), 'num'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
-    onNew: () => modal({ title: 'New discard', body: `<label>Asset tag number</label><input id="dtag" inputmode="numeric" placeholder="e.g. 1234 or AST-01234"><label>Method</label><select id="dmeth">${Object.entries(DIS_METHOD).map(e => `<option value="${e[0]}">${e[1]}</option>`).join('')}</select>
+    cols: [['Number', r => `<b>${esc(r.discard_no)}</b>`, 'nw', 1], ['Item', r => r.assets ? `${tagOf(r.assets)} ${esc(r.assets.item_type)}` : r.item_id ? `Stock: ${esc(((PO.items.find(i => i.id === r.item_id) || {}).name) || '')} x ${numv(r.qty)}` : '-', '', 1], ['Project', r => r.assets ? propName(r.assets.property_id) : r.property_id ? propName(r.property_id) : ''], ['Method', r => DIS_METHOD[r.method] || r.method], ['Recovery', r => poMoney0(r.recovery_value), 'num'], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
+    onNew: () => modal({ title: 'New discard', body: `<label>What is being discarded</label><select id="dkind"><option value="asset">An asset (by tag)</option><option value="stock">Stock items (by quantity)</option></select>
+      <div id="dasset"><label>Asset tag number</label><input id="dtag" inputmode="numeric" placeholder="e.g. 1234 or AST-01234"></div>
+      <div id="dstock" style="display:none"><label>Project</label><select id="dprop"><option value="">Choose</option>${(S.props || []).map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select><label>Item</label><select id="ditem"><option value="">Choose</option>${PO.items.filter(i => i.active && !i.is_asset).map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select><label>Quantity to write off</label><input id="dqty" type="number" min="0" step="any"></div>
+      <label>Method</label><select id="dmeth">${Object.entries(DIS_METHOD).map(e => `<option value="${e[0]}">${e[1]}</option>`).join('')}</select>
       <label>Reason (required)</label><textarea id="drsn" rows="2"></textarea><label>Recovery value (sale or scrap proceeds)</label><input id="drec" type="number" min="0" step="any" value="0"><label>Note</label><input id="dnote">`, save: 'Create draft',
+      init: () => { $('#dkind').onchange = () => { const st = $('#dkind').value === 'stock'; $('#dasset').style.display = st ? 'none' : ''; $('#dstock').style.display = st ? '' : 'none'; }; },
       onSave: async () => {
+        if (mval('dkind') === 'stock') { go('#/po/discard/' + await rpc('discard_create_stock', { p_property: mval('dprop') || null, p_item: mval('ditem') || null, p_qty: numv(mval('dqty')), p_method: mval('dmeth'), p_reason: mval('drsn'), p_recovery: numv(mval('drec')), p_note: mval('dnote') })); return; }
         const n = (mval('dtag').match(/(\d+)\s*$/) || [])[1]; if (!n) throw new Error('Enter the asset tag number.');
         const { data, error } = await sb.from('assets').select('id,tag_no,item_type').eq('tag_no', Number(n)).maybeSingle(); if (error) throw error; if (!data) throw new Error('No asset with that tag.');
         go('#/po/discard/' + await rpc('discard_create', { p_asset: data.id, p_method: mval('dmeth'), p_reason: mval('drsn'), p_recovery: numv(mval('drec')), p_note: mval('dnote') }));
@@ -194,13 +232,14 @@ async function poDiscard(id) {
   const edit = d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId), reload = () => poDiscard(id).catch(fail), a = d.assets || {};
   view.innerHTML = `<p class="crumbs"><a id="dcr">Discards</a> / ${esc(d.discard_no)}</p>${pageHead(`${esc(d.discard_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="dsave">Save</button><button class="btn" id="dsub">Submit for approval</button>' : '')}
     ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Discarded']], d.status)}
-    <div class="pdgrid"><div><div class="card"><div class="kv2"><div><label>Asset</label><div class="ro"><b>${a.tag_no ? tagOf(a) : ''}</b> ${esc(a.item_type)}</div></div><div><label>Project</label><div class="ro">${esc(propName(a.property_id))}</div></div>
-      <div><label>Purchase cost</label><div class="ro">${poMoney(a.purchase_cost)}</div></div>
+    <div class="pdgrid"><div><div class="card"><div class="kv2">${d.item_id ? `<div><label>Stock item</label><div class="ro"><b>${esc((PO.items.find(i => i.id === d.item_id) || {}).name)}</b> x ${numv(d.qty)} ${esc((PO.items.find(i => i.id === d.item_id) || {}).unit)}</div></div><div><label>Project</label><div class="ro">${esc(propName(d.property_id))}</div></div>`
+      : `<div><label>Asset</label><div class="ro"><b>${a.tag_no ? tagOf(a) : ''}</b> ${esc(a.item_type)}</div></div><div><label>Project</label><div class="ro">${esc(propName(a.property_id))}</div></div>
+      <div><label>Purchase cost</label><div class="ro">${poMoney(a.purchase_cost)}</div></div>`}
       <div><label>Method</label>${edit ? `<select id="dmeth">${Object.entries(DIS_METHOD).map(e => `<option value="${e[0]}" ${e[0] === d.method ? 'selected' : ''}>${e[1]}</option>`).join('')}</select>` : `<div class="ro">${esc(DIS_METHOD[d.method] || d.method)}</div>`}</div>
       <div><label>Recovery value</label>${edit ? `<input id="drec" type="number" min="0" step="any" value="${esc(d.recovery_value)}">` : `<div class="ro">${poMoney(d.recovery_value)}</div>`}</div>
       <div class="wide2"><label>Reason</label>${edit ? `<textarea id="drsn" rows="2">${esc(d.reason)}</textarea>` : `<div class="ro">${esc(d.reason)}</div>`}</div>
       <div class="wide2"><label>Note</label>${edit ? `<input id="dnote" value="${esc(d.note)}">` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div>
-      ${d.status === 'approved' ? '<p class="mute">The asset is deactivated. Its history stays in the Asset Manager.</p>' : ''}</div></div><div>${sideBoxes}</div></div>`;
+      ${d.status === 'approved' ? (d.item_id ? '<p class="mute">The quantity was taken out of the inventory.</p>' : '<p class="mute">The asset is deactivated. Its history stays in the Asset Manager.</p>') : ''}</div></div><div>${sideBoxes}</div></div>`;
   $('#dcr').onclick = () => go('#/po/discards');
   const save = () => rpc('discard_save', { p_id: d.id, p_method: mval('dmeth'), p_reason: mval('drsn'), p_recovery: numv(mval('drec')), p_note: mval('dnote') });
   on3('dsave', async () => { await save(); toast('Saved'); reload(); });

@@ -3,13 +3,12 @@
 const PO_SIDE = r => {
   const g = [
     ['Overview', [['po/dash', 'Dashboard'], ['po/budget', 'Budget'], ['po/inbox', 'My approvals']]],
-    ['Workflow', [['po/indents', 'Indent'], ['po/rfqs', 'RFQ2'], ['po/docs', 'Procure (PO / WO)'], ['po/receipts', 'Receive'], ['po/invoices', 'Pay'], ['po/installs', 'Install'],
-      ['po/discards', 'Discard']]],
-    ['Accounts and stores', [['po/handover', 'Accounts handover'], ['po/stock', 'Inventory'], ['po/mtos', 'Material transfer']]],
+    ['Procure to Pay', [['po/indents', 'Indent'], ['po/rfqs', 'RFQ2'], ['po/docs', 'Procure (PO / WO)'], ['po/receipts', 'Receive'], ['po/invoices', 'Pay']]],
+    ['Asset and Stock', [['po/installs', 'Install'], ['po/stock', 'Inventory'], ['po/mtos', 'Transfer'], ['po/discards', 'Discard']]],
   ];
   return g;
 };
-const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', raprint: 'invoices', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'handover', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards', budget: 'budget' };
+const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', raprint: 'invoices', indent: 'indents', indentprint: 'indents', rfqprint: 'rfqs', vendors: 'vendors', vendor: 'vendors', rfq: 'rfqs', receipt: 'receipts', invoice: 'invoices', handover: 'invoices', stock: 'stock', mtos: 'mtos', mto: 'mtos', install: 'installs', discard: 'discards', budget: 'budget' };
 async function poRoute(a) {
   if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
   const [p, x, y] = a, proc = poCan('procurement', 'admin');
@@ -35,7 +34,7 @@ async function poRoute(a) {
   if (p === 'receipt') return poReceipt(x);
   if (p === 'invoices') return poInvoices();
   if (p === 'invoice') return poInvoice(x);
-  if (p === 'handover') return poHandover();
+  if (p === 'handover') return go('#/po/invoices');
   if (p === 'stock') return poStock();
   if (p === 'mtos') return poMtos();
   if (p === 'mto') return poMto(x);
@@ -177,6 +176,7 @@ async function poDash() {
       ['pay_pending', 'Payment pending', '#/po/invoices'], ['delivery_pending', 'Delivery pending', '#/po/receipts'], ['install_pending', 'Installation pending', '#/po/installs']];
     const ctx = { bs, tr, ds, ib, rd, r };
     const cx = [['CAPEX', Number(ds.capex), '#B5532D'], ['OPEX', Number(ds.opex), '#111111'], ...(Number(ds.other_exp) ? [['Not set', Number(ds.other_exp), '#9a8f7d']] : [])];
+    if (!$('#dres')) return;   // you moved to another page before this finished loading
     $('#dres').innerHTML = `${poBannerHtml(ctx)}${poKpiHtml(ctx)}<div class="dgrid"><div><div class="card" id="dtrend">${poTrendHtml(tr, PDASH.tt)}</div>${poHealthHtml(bs)}</div><div>${poAttnHtml(ctx)}</div></div>${poBudgetCard(bs)}<h3 class="sec">Spend analysis</h3>
       <div class="card"><h3 style="margin-top:0">CAPEX vs OPEX</h3>${hbars(cx.map(c => ({ label: c[0], segs: [[c[1], c[2], c[0]]], note: poShort(c[1]) })))}</div>
       <div class="card"><h3 style="margin-top:0">CAPEX and OPEX by project</h3>${(ex.by_project || []).length ? `<div style="max-height:420px;overflow:auto">${hbars(ex.by_project.map(p => ({ label: p.name, segs: [[Number(p.capex), '#B5532D', 'CAPEX'], [Number(p.opex), '#111111', 'OPEX'], [Number(p.other), '#9a8f7d', 'Not set']], note: poShort(p.total) })))}</div><p class="mute"><span style="color:#B5532D">&#9632;</span> CAPEX &nbsp; <span style="color:#111111">&#9632;</span> OPEX &nbsp; <span style="color:#9a8f7d">&#9632;</span> Expense type not set</p>` : '<p class="mute">No data.</p>'}</div>
@@ -185,9 +185,9 @@ async function poDash() {
       <div class="stats"><div class="stat"><b>${poShort(r.spend)}</b><span>Total spend</span></div><div class="stat"><b>${r.docs}</b><span>Documents</span></div><div class="stat"><b>${r.vendors}</b><span>Vendors</span></div><div class="stat"><b>${r.projects}</b><span>Projects</span></div><div class="stat"><b>${r.concentration}%</b><span>Top 5 vendor share</span></div>
       <div class="stat clk" id="dd"><b>${r.drafts}</b><span>Drafts</span></div><div class="stat clk" id="da"><b>${r.awaiting_issue}</b><span>Approved, to issue</span></div></div>
       <div class="grid2"><div class="card"><h3 style="margin-top:0">Monthly spend</h3>${(r.monthly || []).length ? hbars((r.monthly || []).map(m => ({ label: poMonthLabel(m.month), segs: [[Number(m.amount), '#B5532D', 'Spend']], note: poShort(Number(m.amount)) }))) : '<p class="mute">No data.</p>'}</div>
-      <div class="card"><h3 style="margin-top:0">Vendor share</h3>${tv.length ? donut(tv.slice(0, 8).map((v, i) => [v.name, poShort(v.amount), PALETTE[i % PALETTE.length]]).map((p, i) => [p[0], Number(tv[i].amount) ? p[1] : 0, p[2]]), poShort(r.spend), 'total') : '<p class="mute">No data.</p>'}</div>
-      <div class="card"><h3 style="margin-top:0">Top vendors</h3>${tv.length ? hbars(tv.map(v => ({ label: v.name, segs: [[Number(v.amount), '#B5532D', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div>
-      <div class="card"><h3 style="margin-top:0">Top projects</h3>${tp.length ? hbars(tp.map(v => ({ label: v.name, segs: [[Number(v.amount), '#111111', 'Spend']], note: poShort(v.amount) }))) : '<p class="mute">No data.</p>'}</div></div>
+      <div class="card"><h3 style="margin-top:0">Vendor share</h3>${tv.length ? donut(poVendorSlices(tv, r.spend), poShort(r.spend), 'total', poShort) : '<p class="mute">No data.</p>'}</div>
+      <div class="card"><h3 style="margin-top:0">Top vendors</h3>${tv.length ? hbars(tv.map(v => ({ label: v.name, segs: [[Number(v.amount), '#B5532D', 'Spend']], note: poShort(v.amount) })), { sqrt: true }) : '<p class="mute">No data.</p>'}</div>
+      <div class="card"><h3 style="margin-top:0">Top projects</h3>${tp.length ? hbars(tp.map(v => ({ label: v.name, segs: [[Number(v.amount), '#B5532D', 'Spend']], note: poShort(v.amount) })), { sqrt: true }) : '<p class="mute">No data.</p>'}</div></div>
       <div class="card"><h3 style="margin-top:0">High value documents (Rs. 10 lakh and above)</h3>${(r.high_value || []).length ? `<div class="tw"><table><thead><tr><th>Number</th><th>Vendor</th><th>Project</th><th class="num">Amount</th></tr></thead><tbody>${r.high_value.map(h => `<tr class="clk" data-id="${h.id}"><td>${esc(h.base_no)}-A${h.amend_no}</td><td>${esc(h.vendor)}</td><td>${esc(h.project)}</td><td class="num">${poMoney0(h.amount)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">None.</p>'}</div>`;
     $('#dres').onclick = e => { const tl = e.target.closest('.stat[data-go]'); if (tl) { if (tl.dataset.st) Object.assign(PL, { st: tl.dataset.st, page: 0, latest: true }); return go(tl.dataset.go); } const tr = e.target.closest('tr.clk'); if (tr) go('#/po/doc/' + tr.dataset.id); };
     $('#dtrend').onclick = e => { const b = e.target.closest('[data-tt]'); if (b) { PDASH.tt = b.dataset.tt; $('#dtrend').innerHTML = poTrendHtml(PDASH.tr, PDASH.tt); } };
@@ -215,7 +215,7 @@ const PM_TABS = [['vendors', 'Vendors'], ['items', 'Items'], ['projects', 'Proje
 async function poMasters(tab) {
   await poLoad(); if (tab && tab !== PMT.tab) { PMT.q = ''; PMT.page = 0; } if (tab) PMT.tab = tab; if (!PM_TABS.some(t => t[0] === PMT.tab)) PMT.tab = 'vendors';
   if (PMT.tab === 'items' && S.mods.asset) { PO.itemCounts = {}; try { const { data } = await sb.rpc('item_asset_counts'); (data || []).forEach(r => { PO.itemCounts[String(r.item_type).toLowerCase()] = Number(r.n); }); } catch (e) { /* counts are optional */ } }
-  view.innerHTML = mastersStrip(PMT.tab, 'items') + '<div id="pmb"></div>';
+  view.innerHTML = (['terms', 'settings'].includes(PMT.tab) ? '' : mastersStrip(PMT.tab, 'items')) + '<div id="pmb"></div>';
   if (PMT.tab === 'terms') return poTermsMaster($('#pmb'));
   if (PMT.tab === 'settings') return poSettingsMaster($('#pmb'));
   poMasterList($('#pmb'));
@@ -265,22 +265,33 @@ async function poMasterActive(cfg, r, redraw) {
   const { error } = await sb.from(cfg.table).update({ active: !r.active }).eq('id', r.id); if (error) throw error;
   await poLoad(true); redraw();
 }
+/* top 5 vendors as slices (numbers, not text), the rest together as Others */
+function poVendorSlices(tv, total) {
+  const top = tv.slice(0, 5).map((v, i) => [v.name, Number(v.amount) || 0, PALETTE[i % PALETTE.length]]);
+  const rest = Number(total) - top.reduce((n, x) => n + x[1], 0);
+  if (rest > 0.5) top.push(['Others', rest, '#B8B2A7']);
+  return top;
+}
 function poSettingsMaster(box) {
   const s = PO.settings, can_ = poCan('admin');
-  box.innerHTML = `<div class="card" style="max-width:560px"><h3 style="margin-top:0">Default signatories</h3><p class="mute">Filled in on every new document. You can still change them on a draft.</p>
+  box.innerHTML = `<div class="setlay"><div class="setmenu" id="setmenu"></div><div class="setcards"><h2 style="margin-top:0">App settings</h2><div class="card" data-sec="sig" style="max-width:560px"><h3 style="margin-top:0">Default signatories</h3><p class="mute">Filled in on every new document. You can still change them on a draft.</p>
     <label>Sanctioned by</label><input id="ss1" value="${esc(s.sanctioned_by)}" ${can_ ? '' : 'disabled'}><label>Authorised signatory</label><input id="ss2" value="${esc(s.authorised_signatory)}" ${can_ ? '' : 'disabled'}>
     ${can_ ? '<button class="btn" id="ssave">Save</button>' : '<p class="mute">Only an admin can change these.</p>'}</div>
-    <div class="card" style="max-width:560px"><h3 style="margin-top:0">Save certificate PDFs to Google Drive</h3><p class="mute">Paste the web app address and key from the Apps Script set up in the Drive account that should hold the PDFs. See SETUP.md.</p>
+    <div class="card" data-sec="drive" style="max-width:560px"><h3 style="margin-top:0">Save certificate PDFs to Google Drive</h3><p class="mute">Paste the web app address and key from the Apps Script set up in the Drive account that should hold the PDFs. See SETUP.md.</p>
     <label>Script web app URL</label><input id="ds1" value="${esc(s.drive_script_url)}" ${can_ ? '' : 'disabled'}><label>Script key</label><input id="ds2" value="${esc(s.drive_script_key)}" ${can_ ? '' : 'disabled'}>
     ${can_ ? '<button class="btn" id="dsave">Save</button>' : ''}</div>
-    <div class="card" style="max-width:560px"><h3 style="margin-top:0">Budget control</h3><p class="mute">What happens when a PO / WO would take a project over its yearly CAPEX or OPEX budget. Orders for projects with no budget are never stopped.</p>
+    <div class="card" data-sec="budget" style="max-width:560px"><h3 style="margin-top:0">Budget control</h3><p class="mute">What happens when a PO / WO would take a project over its yearly CAPEX or OPEX budget. Orders for projects with no budget are never stopped.</p>
     <select id="bc1" ${can_ ? '' : 'disabled'}>${[['warn', 'Warn, and let the user go on'], ['block', 'Block submitting'], ['ignore', 'Do not check']].map(o => `<option value="${o[0]}" ${(s.budget_control || 'warn') === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select>
     ${can_ ? '<button class="btn" id="bcsave">Save</button>' : ''}</div>
-    <div class="card" style="max-width:560px"><h3 style="margin-top:0">Vendor quote form</h3><p class="mute">Lets invited vendors enter their quotation on a private web page, opened from a link in the RFQ2 email. Each link works for one vendor and one RFQ only. It stops working when the RFQ is no longer open, past its due date, or when you close the form on the RFQ.</p>
+    <div class="card" data-sec="vendor" style="max-width:560px"><h3 style="margin-top:0">Vendor quote form</h3><p class="mute">Lets invited vendors enter their quotation on a private web page, opened from a link in the RFQ2 email. Each link works for one vendor and one RFQ only. It stops working when the RFQ is no longer open, past its due date, or when you close the form on the RFQ.</p>
     <select id="vf1" ${can_ ? '' : 'disabled'}><option value="on" ${s.vendor_form !== 'off' ? 'selected' : ''}>On</option><option value="off" ${s.vendor_form === 'off' ? 'selected' : ''}>Off: vendor links stop working</option></select>
     ${can_ ? '<button class="btn" id="vfsave">Save</button>' : ''}</div>
-    <div class="card" style="max-width:760px" id="emailcard"></div>
-    <div class="card" style="max-width:760px" id="apicard"></div>`;
+    <div class="card" data-sec="email" style="max-width:760px" id="emailcard"></div>
+    <div class="card" data-sec="api" style="max-width:760px" id="apicard"></div></div></div>`;
+  const SECS = [['sig', 'Signatories'], ['drive', 'Documents and Drive'], ['budget', 'Budget control'], ['vendor', 'Vendor quote form'], ['email', 'Email and app address'], ['api', 'API access']];
+  const showSec = k => { PMT.sec = k; box.querySelectorAll('[data-sec]').forEach(c => { c.style.display = c.dataset.sec === k ? '' : 'none'; }); $('#setmenu').innerHTML = SECS.map(x => `<button class="${x[0] === k ? 'on' : ''}" data-sk="${x[0]}">${x[1]}</button>`).join(''); };
+  $('#setmenu').onclick = e => { const b = e.target.closest('[data-sk]'); if (b) showSec(b.dataset.sk); };
+  showSec(SECS.some(x => x[0] === PMT.sec) ? PMT.sec : 'sig');
   const vfs = $('#vfsave'); if (vfs) vfs.onclick = async () => {
     const { error } = await sb.from('po_settings').upsert([{ key: 'vendor_form', value: mval('vf1') }]); if (error) return fail(error);
     await poLoad(true); toast('Saved');

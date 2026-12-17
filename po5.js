@@ -1,4 +1,4 @@
-/* PO / WO module - part 5 (Release 3): RA bill and final certificate, attached files, Accounts handover, inventory and material transfer (MTO). */
+/* PO / WO module - part 5 (Release 3): RA bill and final certificate, attached files, inventory and material transfer (MTO). */
 
 /* ---------- attached files (any record) ---------- */
 async function poFilesBox(entity, id, canAdd) {
@@ -113,7 +113,7 @@ async function poInvoiceRA(id) {
   const acts = [];
   if (!isNew) acts.push('<button class="btn sec" id="rprint">Print / Save as PDF</button>');
   if (edit) acts.push(`<button class="btn sec" id="rsave">Save</button>${isNew ? '' : '<button class="btn" id="rsub">Submit for approval</button>'}`);
-  if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid', 'paid'].includes(d.status) && !d.handed_at) acts.push('<button class="btn sec" id="rhand">Send to Accounts</button>');
+  if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push(`<button class="btn sec" id="rhand">${d.status === 'part_paid' ? 'Send link for balance' : d.handed_at ? 'Send to Accounts again' : 'Send to Accounts'}</button>`);
   if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push('<button class="btn" id="rpay">Record payment</button>');
   const title = kind === 'ra' ? `RA bill ${raNo || ''}` : 'Final payment certificate';
   const dateStr = d ? d.inv_date : new Date().toISOString().slice(0, 10);
@@ -161,39 +161,12 @@ async function poInvoiceRA(id) {
   on3('rprint', async () => go('#/po/raprint/' + d.id));
   on3('rsave', async () => { const nid = await save(); toast('Saved'); if (isNew) go('#/po/invoice/' + nid); else reload(); });
   on3('rsub', async () => { await save(); toast(submitMsg(await rpc('invoice_submit', { p_id: d.id }))); reload(); });
-  on3('rhand', async () => modal({ title: 'Send to Accounts', save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea>', onSave: async () => { await rpc('invoice_handover', { p_id: d.id, p_note: mval('hnote') || null }); toast('Sent to Accounts'); reload(); } }));
+  on3('rhand', async () => accSend([d.id], reload));
   on3('rpay', async () => modal({ title: 'Record payment', body: `<p class="mute">Balance: ${poMoney(bal)}</p><label>Amount</label><input id="pam" type="number" min="0" step="any" value="${bal > 0 ? bal.toFixed(2) : ''}"><label>Date</label><input id="pdt" type="date" value="${new Date().toISOString().slice(0, 10)}"><label>Reference (UTR / cheque no)</label><input id="pref">`, save: 'Record',
     onSave: async () => { await rpc('invoice_pay', { p_id: d.id, p_amount: numv(mval('pam')), p_date: mval('pdt') || null, p_ref: mval('pref') }); }, after: () => { toast('Payment recorded'); reload(); } }));
   on3('rterms', async () => modal({ title: 'Retention and mobilisation for this order', save: 'Save', body: `<label>Retention %</label><input id="trp" type="number" min="0" max="100" step="any" value="${esc(terms.retention_pct)}"><label>Mobilisation recovery %</label><input id="tmp" type="number" min="0" max="100" step="any" value="${esc(terms.mobil_pct || 0)}"><p class="mute">Applies to bills you save from now on. Bills already submitted keep the percentage they were booked with. The company default is in Masters, PO settings.</p>`,
     onSave: async () => { await rpc('ra_terms_set', { p_base: base, p_ret: numv(mval('trp')), p_mob: numv(mval('tmp')) }); toast('Saved'); reload(); } }));
-  if (!isNew) { flowRender('invoice', d.id, reload).catch(() => { }); evRender('invoice', d.id); poFilesBox('invoice', d.id, true); }
-}
-
-/* ---------- Accounts handover: outstanding and log ---------- */
-const HO = { tab: 'out', project: '', sel: {} };
-async function poHandover() {
-  await poLoad();
-  if (!poCan('procurement', 'admin')) { view.innerHTML = '<p>Page not available for your role.</p>'; return; }
-  const rows = await rpc('handover_list', { p_project: HO.project || null });
-  const out = rows.filter(r => !r.handed_at), log = rows.filter(r => r.handed_at);
-  const kindName = r => r.kind === 'ra' ? 'RA bill ' + (r.ra_no || '') : r.kind === 'final' ? 'Final certificate' : r.kind === 'advance' ? 'Advance' : 'Bill';
-  const list = HO.tab === 'out' ? out : log;
-  view.innerHTML = `${pageHead('Accounts handover', HO.tab === 'out' && out.length ? '<button class="btn" id="hsend">Send selected to Accounts</button>' : '')}
-    <p class="mute">Approved certificates and bills that are waiting to be sent to Accounts, and the log of what has been sent. Sending only records the date and who sent it.</p>
-    <div class="filters"><select id="hproj"><option value="">All projects</option>${PO.projects.map(p => `<option value="${p.id}" ${p.id === HO.project ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
-    <div class="chips"><button class="chip ${HO.tab === 'out' ? 'on' : ''}" data-t="out">Outstanding <small>${out.length}</small></button><button class="chip ${HO.tab === 'log' ? 'on' : ''}" data-t="log">Log <small>${log.length}</small></button></div>
-    ${list.length ? `<div class="tw"><table><thead><tr>${HO.tab === 'out' ? '<th></th>' : ''}<th>Project</th><th>Order</th><th>Document</th><th>Vendor</th><th>Date</th><th class="num">Amount</th>${HO.tab === 'out' ? '<th class="num">Days waiting</th>' : '<th>Sent</th><th>By</th><th>Note</th>'}</tr></thead><tbody>${list.map(r => `<tr class="clk" data-id="${r.invoice_id}">${HO.tab === 'out' ? `<td><input type="checkbox" data-sel="${r.invoice_id}" ${HO.sel[r.invoice_id] ? 'checked' : ''}></td>` : ''}<td>${esc(r.project_name)}</td><td class="nw">${esc(r.base_no)}</td><td>${esc(kindName(r))} - ${esc(r.inv_no)}</td><td>${esc(r.vendor_name)}</td><td class="nw">${esc(poDate(r.inv_date))}</td><td class="num">${poMoney(r.total)}</td>${HO.tab === 'out' ? `<td class="num">${esc(r.days_waiting)}</td>` : `<td class="nw">${esc(fmtWhen(r.handed_at))}</td><td>${esc(r.handed_by_name)}</td><td>${esc(r.handover_note || '')}</td>`}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${HO.tab === 'out' ? 'Nothing is waiting.' : 'Nothing has been sent yet.'}</p>`}`;
-  $('#hproj').onchange = e => { HO.project = e.target.value; poHandover().catch(fail); };
-  view.querySelectorAll('.chip[data-t]').forEach(c => { c.onclick = () => { HO.tab = c.dataset.t; poHandover().catch(fail); }; });
-  view.onclick = e => {
-    const cb = e.target.closest('[data-sel]'); if (cb) { HO.sel[cb.dataset.sel] = cb.checked; return; }
-    const tr = e.target.closest('tr.clk'); if (tr && !e.target.closest('input')) go('#/po/invoice/' + tr.dataset.id);
-  };
-  on3('hsend', async () => {
-    const ids = out.filter(r => HO.sel[r.invoice_id]).map(r => r.invoice_id);
-    if (!ids.length) throw new Error('Tick the items to send.');
-    modal({ title: `Send ${ids.length} to Accounts`, save: 'Send', body: '<label>Note for Accounts (optional)</label><textarea id="hnote" rows="2"></textarea>', onSave: async () => { await rpc('invoice_handover_many', { p_ids: ids, p_note: mval('hnote') || null }); HO.sel = {}; toast('Sent to Accounts'); poHandover().catch(fail); } });
-  });
+  if (!isNew) { flowRender('invoice', d.id, reload).catch(() => { }); evRender('invoice', d.id); poFilesBox('invoice', d.id, true); accLinkNote(d).catch(() => { }); }
 }
 
 /* ---------- Inventory by project ---------- */
@@ -234,42 +207,62 @@ async function poStock() {
 
 /* ---------- Material transfer (MTO) ---------- */
 async function poMtos() {
-  return wfList({ key: 'mto', title: 'Material transfer (MTO)', hint: 'Move stock from one project to another. Stock leaves and arrives when the transfer is approved.', table: 'po_mtos',
+  return wfList({ key: 'mto', title: 'Transfer (stock and assets)', hint: 'One place to move stock items and assets to another project, room or the store. Every transfer needs approval. Stock leaves and arrives, and assets move, when it is approved. The item type decides: an item marked as an asset is moved by tag, everything else is stock and moved by quantity.', table: 'po_mtos', select: '*, po_mto_lines(asset_id)',
     open: ['draft', 'submitted'], statuses: ['draft', 'submitted', 'approved'], route: '#/po/mto/', newBtn: '+ New transfer', empty: 'No transfers yet.',
-    cols: [['Number', r => `<b>${esc(r.mto_no)}</b>`, 'nw', 1], ['From', r => propName(r.from_property)], ['To', r => propName(r.to_property)], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
+    cols: [['Number', r => `<b>${esc(r.mto_no)}</b>`, 'nw', 1], ['What', r => { const l = r.po_mto_lines || [], a = l.filter(x => x.asset_id).length; return [l.length - a ? (l.length - a) + ' stock' : '', a ? a + ' asset' + (a > 1 ? 's' : '') : ''].filter(Boolean).join(', ') || '-'; }],
+      ['From', r => r.from_property ? propName(r.from_property) : 'Assets: where they are'], ['To', r => propName(r.to_property) + (r.to_store ? ' / Store' : r.to_room ? ' / ' + ((S.rooms.find(x => x.id === r.to_room) || {}).name || '') : '')], ['Entered by', r => r.created_by_name || ''], ['Status', r => wfBadge(r.status), '', 1]],
     onNew: async () => { go('#/po/mto/' + await rpc('mto_save', { p_id: null, p_head: {}, p_lines: [] })); } });
 }
-const MT = { lines: [] };
+const MT = { lines: [], assets: [] };
 async function poMto(id) {
   await poLoad();
   const [a, b, s] = await Promise.all([sb.from('po_mtos').select('*').eq('id', id).maybeSingle(), sb.from('po_mto_lines').select('*').eq('mto_id', id), sb.from('po_stock').select('*').limit(5000)]);
   if (a.error) throw a.error; if (b.error) throw b.error;
   const d = a.data; if (!d) { view.innerHTML = '<div class="card">Transfer not found.</div>'; return; }
-  MT.lines = (b.data || []).map(l => ({ item_id: l.item_id, qty: l.qty }));
+  const lines = b.data || [], aids = lines.filter(l => l.asset_id).map(l => l.asset_id);
+  let assets = [];
+  if (aids.length) { const r = await sb.from('assets').select('id,tag_no,item_type,description,property_id,room_id,in_store').in('id', aids); if (r.error) throw r.error; assets = r.data || []; }
+  MT.lines = lines.filter(l => l.item_id).map(l => ({ item_id: l.item_id, qty: l.qty })); MT.assets = assets.slice().sort((x, y) => x.tag_no - y.tag_no);
   const edit = d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId), reload = () => poMto(id).catch(fail);
   const items = PO.items.filter(i => i.active && !i.is_asset), byId = {}; PO.items.forEach(i => { byId[i.id] = i; });
-  const props = S.props || [];
+  const props = S.props || [], roomsFor = p => S.rooms.filter(r => r.property_id === p).sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }));
   const stockOf = (prop, item) => { const r = (s.data || []).find(x => x.property_id === prop && x.item_id === item); return r ? numv(r.qty) : 0; };
+  const where = x => propName(x.property_id) + ' / ' + (x.in_store ? 'Store' : ((S.rooms.find(r => r.id === x.room_id) || {}).name || '-'));
   const drawLines = () => {
     const from = edit ? mval('mfrom') : d.from_property;
     $('#mlines').innerHTML = MT.lines.map((l, i) => `<tr data-i="${i}"><td>${edit ? `<select data-f="item_id"><option value="">Choose</option>${items.map(it => `<option value="${it.id}" ${it.id === l.item_id ? 'selected' : ''}>${esc(it.name)}</option>`).join('')}</select>` : esc((byId[l.item_id] || {}).name)}</td>
-      <td>${esc((byId[l.item_id] || {}).unit || '')}</td><td class="num">${l.item_id ? poMoney0(stockOf(from, l.item_id)) : ''}</td><td class="num">${edit ? `<input class="num" data-f="qty" type="number" min="0" step="any" value="${esc(l.qty)}" style="width:90px">` : poMoney0(l.qty)}</td>${edit ? `<td><button class="btn sec sm" data-del="${i}">x</button></td>` : ''}</tr>`).join('');
+      <td>${esc((byId[l.item_id] || {}).unit || '')}</td><td class="num">${l.item_id ? poMoney0(stockOf(from, l.item_id)) : ''}</td><td class="num">${edit ? `<input class="num" data-f="qty" type="number" min="0" step="any" value="${esc(l.qty)}" style="width:90px">` : poMoney0(l.qty)}</td>${edit ? `<td><button class="btn sec sm" data-del="${i}">x</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="5" class="mute">No stock items.</td></tr>`;
+    $('#malines').innerHTML = MT.assets.map((x, i) => `<tr><td><b>${tagOf(x)}</b></td><td>${esc(x.item_type)}</td><td>${esc(where(x))}</td>${edit ? `<td><button class="btn sec sm" data-adel="${i}">x</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="4" class="mute">No assets.</td></tr>`;
   };
-  view.innerHTML = `<p class="crumbs"><a id="mcr">Material transfers</a> / ${esc(d.mto_no)}</p>${pageHead(`${esc(d.mto_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="msave">Save</button><button class="btn" id="msub">Submit for approval</button>' : '')}
+  const dest = d.to_store ? 'STORE' : (d.to_room || '');
+  view.innerHTML = `<p class="crumbs"><a id="mcr">Transfers</a> / ${esc(d.mto_no)}</p>${pageHead(`${esc(d.mto_no)} ${wfBadge(d.status)}`, edit ? '<button class="btn sec" id="msave">Save</button><button class="btn" id="msub">Submit for approval</button>' : '')}
     ${wfStepper([['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Transferred']], d.status)}
-    <div class="pdgrid"><div><div class="card"><div class="kv2"><div><label>From project</label>${edit ? `<select id="mfrom"><option value="">Choose</option>${props.map(p => `<option value="${p.id}" ${p.id === d.from_property ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.from_property))}</div>`}</div>
+    <div class="pdgrid"><div><div class="card"><div class="kv2"><div><label>From project (for stock items)</label>${edit ? `<select id="mfrom"><option value="">Choose</option>${props.map(p => `<option value="${p.id}" ${p.id === d.from_property ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(d.from_property ? propName(d.from_property) : '-')}</div>`}</div>
       <div><label>To project</label>${edit ? `<select id="mto"><option value="">Choose</option>${props.map(p => `<option value="${p.id}" ${p.id === d.to_property ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : `<div class="ro">${esc(propName(d.to_property))}</div>`}</div>
+      <div><label>To room / store (for assets)</label>${edit ? '<select id="mroom"></select>' : `<div class="ro">${esc(d.to_store ? 'Store' : d.to_room ? (S.rooms.find(r => r.id === d.to_room) || {}).name : '-')}</div>`}</div>
       <div class="wide2"><label>Note</label>${edit ? `<textarea id="mnote" rows="2">${esc(d.note || '')}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
-      <div class="card"><h3 style="margin-top:0">Items</h3><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">In stock at sender</th><th class="num">Move qty</th>${edit ? '<th></th>' : ''}</tr></thead><tbody id="mlines"></tbody></table></div>${edit ? '<button class="btn sec" id="madd" style="margin-top:6px">+ Add item</button>' : ''}</div>
+      <div class="card"><h3 style="margin-top:0">Stock items</h3><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th class="num">In stock at sender</th><th class="num">Move qty</th>${edit ? '<th></th>' : ''}</tr></thead><tbody id="mlines"></tbody></table></div>${edit ? '<button class="btn sec" id="madd" style="margin-top:6px">+ Add stock item</button>' : ''}</div>
+      <div class="card"><h3 style="margin-top:0">Assets</h3><div class="tw"><table><thead><tr><th>Tag</th><th>Type</th><th>Now at</th>${edit ? '<th></th>' : ''}</tr></thead><tbody id="malines"></tbody></table></div>
+        ${edit ? '<div class="filters" style="margin-top:8px"><input id="mtag" inputmode="numeric" placeholder="Asset tag, e.g. 1234 or AST-01234" style="max-width:260px"><button class="btn sec" id="mtagadd">Add asset</button></div>' : ''}</div>
     </div><div>${sideBoxes}</div></div>`;
+  const fillRooms = () => { const p = $('#mto') ? $('#mto').value : ''; const r = $('#mroom'); if (!r) return; r.innerHTML = '<option value="">Choose</option><option value="STORE">Store</option>' + (p ? roomsFor(p) : []).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join(''); r.value = dest; if (r.value !== dest) r.value = ''; };
   drawLines();
   $('#mcr').onclick = () => go('#/po/mtos');
   if (edit) {
+    fillRooms(); $('#mto').onchange = () => { d.to_room = null; d.to_store = false; fillRooms(); };
     view.oninput = e => { const tr = e.target.closest('#mlines tr[data-i]'); if (tr && e.target.dataset.f === 'qty') MT.lines[Number(tr.dataset.i)].qty = e.target.value; };
     view.onchange = e => { const tr = e.target.closest('#mlines tr[data-i]'); if (tr && e.target.dataset.f === 'item_id') { MT.lines[Number(tr.dataset.i)].item_id = e.target.value; drawLines(); } if (e.target.id === 'mfrom') drawLines(); };
-    view.onclick = e => { const x = e.target.closest('[data-del]'); if (x) { MT.lines.splice(Number(x.dataset.del), 1); drawLines(); } };
+    view.onclick = e => { const x = e.target.closest('[data-del]'); if (x) { MT.lines.splice(Number(x.dataset.del), 1); drawLines(); } const y = e.target.closest('[data-adel]'); if (y) { MT.assets.splice(Number(y.dataset.adel), 1); drawLines(); } };
     on3('madd', async () => { MT.lines.push({ item_id: '', qty: '' }); drawLines(); });
-    const save = () => rpc('mto_save', { p_id: d.id, p_head: { from_property: mval('mfrom'), to_property: mval('mto'), note: mval('mnote') }, p_lines: MT.lines.filter(l => l.item_id && numv(l.qty) > 0).map(l => ({ item_id: l.item_id, qty: numv(l.qty) })) });
+    on3('mtagadd', async () => {
+      const n = (mval('mtag').match(/(\d+)\s*$/) || [])[1]; if (!n) throw new Error('Enter the asset tag number.');
+      if (MT.assets.some(x => x.tag_no === Number(n))) throw new Error('That asset is already in the list.');
+      const r = await sb.from('assets').select('id,tag_no,item_type,description,property_id,room_id,in_store,active').eq('tag_no', Number(n)).maybeSingle(); if (r.error) throw r.error;
+      if (!r.data || !r.data.active) throw new Error('No active asset with that tag.'); if (!r.data.property_id) throw new Error('That asset is not assigned to a project yet. Use Install first.');
+      MT.assets.push(r.data); $('#mtag').value = ''; drawLines();
+    });
+    const save = () => { const room = mval('mroom'); return rpc('mto_save', { p_id: d.id, p_head: { from_property: mval('mfrom'), to_property: mval('mto'), to_room: room && room !== 'STORE' ? room : '', to_store: room === 'STORE', note: mval('mnote') },
+      p_lines: MT.lines.filter(l => l.item_id && numv(l.qty) > 0).map(l => ({ item_id: l.item_id, qty: numv(l.qty) })).concat(MT.assets.map(x => ({ asset_id: x.id }))) }); };
     on3('msave', async () => { await save(); toast('Saved'); reload(); });
     on3('msub', async () => { await save(); toast(submitMsg(await rpc('mto_submit', { p_id: d.id }))); reload(); });
   }

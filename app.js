@@ -124,16 +124,17 @@ async function getAsset(id) {
 /* ---------- tiny SVG charts (no library) ---------- */
 const C_OK = '#16a34a', C_WARN = '#f59e0b', C_BAD = '#e11d48', C_BLUE = '#B5532D', C_GREY = '#cbd5e1', C_PUR = '#7c3aed';
 const PALETTE = ['#B5532D', '#16a34a', '#f59e0b', '#e11d48', '#7c3aed', '#0891b2', '#ea580c', '#db2777', '#65a30d', '#4f46e5'];
-function donut(parts, centre, sub) {      // parts: [[label, value, colour]]
+function donut(parts, centre, sub, fmt) {      // parts: [[label, value, colour]]
   const tot = parts.reduce((n, p) => n + Number(p[1]), 0), R = 54, CIRC = 2 * Math.PI * R;
   let off = 0;
   const arcs = tot ? parts.filter(p => Number(p[1]) > 0).map(p => { const len = CIRC * Number(p[1]) / tot, a = `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${p[2]}" stroke-width="22" stroke-dasharray="${len} ${CIRC - len}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"></circle>`; off += len; return a; }).join('') : `<circle cx="70" cy="70" r="${R}" fill="none" stroke="${C_GREY}" stroke-width="22"></circle>`;
-  const legend = parts.map(p => `<div class="lg"><i style="background:${p[2]}"></i>${esc(p[0])} <b>${p[1]}</b>${tot ? ` <span class="mute">(${Math.round(100 * Number(p[1]) / tot)}%)</span>` : ''}</div>`).join('');
-  return `<div class="donut"><svg viewBox="0 0 140 140" width="140" height="140">${arcs}<text x="70" y="68" text-anchor="middle" font-size="22" font-weight="700" fill="#1d2330">${esc(centre)}</text><text x="70" y="86" text-anchor="middle" font-size="10" fill="#667085">${esc(sub || '')}</text></svg><div>${legend}</div></div>`;
+  const legend = parts.map(p => `<div class="lg"><i style="background:${p[2]}"></i>${esc(p[0])} <b>${fmt ? esc(fmt(p[1])) : p[1]}</b>${tot ? ` <span class="mute">(${Math.round(100 * Number(p[1]) / tot)}%)</span>` : ''}</div>`).join('');
+  return `<div class="donut"><svg viewBox="0 0 140 140" width="140" height="140">${arcs}<text x="70" y="68" text-anchor="middle" font-size="${String(centre).length > 5 ? 16 : 22}" font-weight="700" fill="#1d2330">${esc(centre)}</text><text x="70" y="86" text-anchor="middle" font-size="10" fill="#667085">${esc(sub || '')}</text></svg><div>${legend}</div></div>`;
 }
 function hbars(rows, opts) {     // rows: [{label, segs:[[value, colour, name]]}] stacked horizontal bars
-  const max = Math.max(1, ...rows.map(r => r.segs.reduce((n, s) => n + Number(s[0]), 0)));
-  return `<div class="hb">${rows.map(r => { const t = r.segs.reduce((n, s) => n + Number(s[0]), 0); return `<div class="hbr"><div class="hbl" title="${esc(r.label)}">${esc(r.label)}</div><div class="hbt"><div class="hbw" style="width:${Math.max(t ? 2 : 0, 100 * t / max)}%">${r.segs.filter(s => Number(s[0]) > 0).map(s => `<span style="flex:${s[0]};background:${s[1]}" title="${esc(s[2] || '')}: ${s[0]}"></span>`).join('')}</div></div><div class="hbn">${r.note != null ? esc(r.note) : t}</div></div>`; }).join('')}</div>`;
+  const sq = !!(opts && opts.sqrt), sc = v => sq ? Math.sqrt(Math.max(0, v)) : v;
+  const max = Math.max(1, ...rows.map(r => sc(r.segs.reduce((n, s) => n + Number(s[0]), 0))));
+  return `<div class="hb">${rows.map(r => { const t = r.segs.reduce((n, s) => n + Number(s[0]), 0); return `<div class="hbr"><div class="hbl" title="${esc(r.label)}">${esc(r.label)}</div><div class="hbt"><div class="hbw" style="width:${Math.max(t ? 2 : 0, 100 * sc(t) / max)}%">${r.segs.filter(s => Number(s[0]) > 0).map(s => `<span style="flex:${s[0]};background:${s[1]}" title="${esc(s[2] || '')}: ${s[0]}"></span>`).join('')}</div></div><div class="hbn">${r.note != null ? esc(r.note) : t}</div></div>`; }).join('')}</div>`;
 }
 
 /* ---------- auth and boot ---------- */
@@ -201,14 +202,14 @@ const setItems = () => {
   const po = !!(S.mods && S.mods.po), pr = po && poCan('procurement', 'admin'), pa = po && poCan('admin'), ae = !!(S.mods && S.mods.asset) && canEdit(), ap = !!(S.mods && S.mods.asset) && can('procurement');
   return [
     { k: 'flow', t: 'Approval settings', h: '#/po/flow', ok: pa }, { k: 'masters', t: 'Masters', h: mastersHref(), ok: pr || ae },
-    { k: 'users', t: 'Users', h: '#/users', ok: pa || ap }, { k: 'roles', t: 'Roles', h: '#/roles', ok: pa }, { k: 'check', t: 'Data check', h: '#/po/check', ok: pa },
-    { k: 'struct', t: 'Structure', h: '#/structure', ok: ae }, { k: 'import', t: 'Import', h: '#/import', ok: ae }].filter(x => x.ok);
+    { k: 'users', t: 'Users', h: '#/users', ok: pa || ap }, { k: 'roles', t: 'Roles', h: '#/roles', ok: pa }, { k: 'terms', t: 'Terms', h: '#/po/masters/terms', ok: pr }, { k: 'appset', t: 'App settings', h: '#/po/masters/settings', ok: pr }, { k: 'check', t: 'Data check', h: '#/po/check', ok: pa },
+    { k: 'import', t: 'Import', h: '#/import', ok: ae }].filter(x => x.ok);
 };
 /* Masters: one tab strip, top-down (organisation, places, assets, procurement). 'a' = asset side, 'p' = PO side */
-const MASTER_TABS = [['company', 'Company', 'c', '#/masters/company'],
+const MASTER_TABS = [['structure', 'Structure', 'a', '#/structure'], ['company', 'Company', 'c', '#/masters/company'],
   ['projects', 'Projects', 'p', '#/po/masters/projects'], ['floors', 'Floors', 'a', '#/masters/floors'], ['rtypes', 'Room types', 'a', '#/masters/rtypes'], ['rooms', 'Rooms', 'a', '#/masters/rooms'],
   ['cats', 'Asset categories', 'a', '#/masters/cats'], ['items', 'Items & Assets', 'x', ''],
-  ['vendors', 'Vendors', 'p', '#/po/masters/vendors'], ['terms', 'Terms', 'p', '#/po/masters/terms'], ['settings', 'PO settings', 'p', '#/po/masters/settings']];
+  ['vendors', 'Vendors', 'p', '#/po/masters/vendors']];
 const mastersTabs = () => {
   const p = !!(S.mods.po && poCan('procurement', 'admin')), a = !!(S.mods.asset && canEdit());
   return MASTER_TABS.filter(t => t[2] === 'p' ? p : t[2] === 'a' ? a : (p || a)).map(t => t[2] === 'x' ? [t[0], t[1], t[2], p ? '#/po/masters/items' : '#/assets'] : t[2] === 'c' ? [t[0], t[1], t[2], p ? '#/po/companies' : '#/masters/company'] : t);
@@ -235,7 +236,10 @@ function setNav() {
   const link = (k, t, po) => `<a href="#/${k}" data-v="${k}">${esc(t)}${po ? `<span class="sbd" data-b="${k}"></span>` : ''}</a>`;
   const groups = [];
   if (S.mods.po) PO_SIDE(S.poRole).forEach(([g, items]) => { const ok = items.filter(([k]) => !NAV_MODKEY[k] || perm(NAV_MODKEY[k], 'v') > 0); if (ok.length) groups.push([g, ok.map(([k, t]) => link(k, t, true)), ok[0][0]]); });
-  if (S.mods.asset && perm('asset', 'v') > 0) { const tb = (TABS[S.profile.role] || []).filter(([k]) => !['report', 'settings'].includes(k)); if (tb.length) groups.push(['Asset Manager', tb.map(([k, t]) => link(k, t, false)), tb[0][0]]); }
+  if (S.mods.asset && perm('asset', 'v') > 0) {
+    const tb = (TABS[S.profile.role] || []).filter(([k]) => !['report', 'settings'].includes(k)), ls = tb.map(([k, t]) => link(k, t, false)), ag = groups.find(g => g[0] === 'Asset and Stock');
+    if (ag) { ag[1] = ls.concat(ag[1]); if (tb.length) ag[2] = tb[0][0]; } else if (tb.length) groups.push(['Asset and Stock', ls, tb[0][0]]);
+  }
   const mg = []; if (perm('reports', 'v') > 0 || S.mods.asset) mg.push(link('reports', 'Reports', false)); if (setItems().length) mg.push('<a href="#/settings/home" data-v="settings">Settings</a>');
   if (mg.length) groups.push(['Manage', mg, mg.length === 1 && !perm('reports', 'v') && !S.mods.asset ? 'settings/home' : 'reports']);
   $('#hgroups').innerHTML = groups.map((g, i) => `<a class="tg" data-g="${i}" href="#/${g[2]}">${esc(g[0])}</a>`).join('');
@@ -248,7 +252,7 @@ function syncTop() {
   document.querySelectorAll('#hgroups .tg, #side .tp').forEach(e => e.classList.toggle('act', e.dataset.g === g));
 }
 async function poSideCounts() {
-  const c = await poHomeCounts(); if (c.err) return;
+  const c = await poHomeCounts(); if (!c || c.err) return;
   const set = (k, n) => { const el = document.querySelector(`.sbd[data-b="${k}"]`); if (el) el.textContent = n ? String(n) : ''; };
   set('po/inbox', c.inbox); set('po/indents', c.indents); set('po/rfqs', c.rfqs); set('po/docs', c.orders); set('po/receipts', c.receipts); set('po/invoices', c.invoices); set('po/installs', c.installs); set('po/discards', c.discards);
 }
@@ -284,7 +288,7 @@ async function route() {
     const sub = parts[2] || 'dash';
     if (sub === 'users') return go('#/users');
     hi(sub === 'reports' ? 'reports' : SET_PO_KEYS.includes(sub) ? 'settings' : 'po/' + (PO_NAVKEY[sub] || sub));
-    if (sub === 'reports') subBar('Reports', reportItems(), 'proc'); else if (SET_PO_KEYS.includes(sub)) subBar('Settings', setItems(), ['vendors', 'vendor', 'companies'].includes(sub) ? 'masters' : sub);
+    if (sub === 'reports') subBar('Reports', reportItems(), 'proc'); else if (SET_PO_KEYS.includes(sub)) subBar('Settings', setItems(), sub === 'masters' && parts[3] === 'terms' ? 'terms' : sub === 'masters' && parts[3] === 'settings' ? 'appset' : ['vendors', 'vendor', 'companies', 'masters'].includes(sub) ? 'masters' : sub);
     poSideCounts();
     try { await poRoute(parts.slice(2)); } catch (e) { fail(e); }
     return;
@@ -295,7 +299,7 @@ async function route() {
   S.lastV = v;
   const inSet = ['settings', 'masters', 'structure', 'assets', 'asset', 'form', 'import', 'properties'].includes(v) && canEdit();
   hi(inSet ? 'settings' : v === 'report' || v === 'areports' ? 'reports' : v === 'auditroom' ? (S.mods.po ? 'audit' : 'audit') : v);
-  if (inSet) subBar('Settings', setItems(), v === 'import' ? 'import' : v === 'structure' ? 'struct' : 'masters'); else if (v === 'report') subBar('Reports', reportItems(), 'asset'); else if (v === 'areports') subBar('Reports', reportItems(), 'areports');
+  if (inSet) subBar('Settings', setItems(), v === 'import' ? 'import' : 'masters'); else if (v === 'report') subBar('Reports', reportItems(), 'asset'); else if (v === 'areports') subBar('Reports', reportItems(), 'areports');
   try {
     if (v === 'summary') await viewSummary();
     else if (v === 'assets') await viewAssets();
@@ -751,7 +755,7 @@ async function viewAsset(id) {
       <div><label>Room type</label><select id="trt"></select></div>
       <div><label>To room / store</label><select id="tr"></select></div>
       <div><label>Note (optional)</label><input id="tn"></div></div>
-      <button class="btn" id="tt">Transfer</button>` : ''}
+      <button class="btn" id="tt">Request transfer</button>` : ''}
     </div>`;
   const assignCard = canEdit()
     ? `<div class="card"><h2>Assign this asset</h2>
@@ -838,14 +842,13 @@ async function viewAsset(id) {
       geo.className = 'err'; geo.innerHTML = 'This asset is recorded at <b>' + esc(rp.name) + '</b>, but you are at <b>' + esc(other.p.name) + '</b>. It needs to be transferred before it can be audited.';
       if (!can('procurement')) { xf.innerHTML = '<p class="mute">Only Procurement can transfer an asset. Ask Procurement to move it.</p>'; return; }
       const rooms = S.rooms.filter(r => r.property_id === other.p.id);
-      xf.innerHTML = `<div class="row"><div><label>Transfer to ${esc(other.p.name)}: room / store</label><select id="xr"><option value="STORE">Store</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div></div><button class="btn" id="xgo">Transfer to ${esc(other.p.name)} now</button>`;
+      xf.innerHTML = `<div class="row"><div><label>Transfer to ${esc(other.p.name)}: room / store</label><select id="xr"><option value="STORE">Store</option>${rooms.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div></div><button class="btn" id="xgo">Request transfer to ${esc(other.p.name)}</button><p class="mute">The transfer needs approval. Audit the asset once it is approved.</p>`;
       $('#xgo').onclick = async () => {
         try {
           $('#xgo').disabled = true;
           const toStore = $('#xr').value === 'STORE';
-          const { error } = await sb.rpc('transfer_asset', { p_asset: a.id, p_property: other.p.id, p_room: toStore ? null : $('#xr').value, p_to_store: toStore, p_note: 'Transferred during audit', p_lat: pos.lat, p_lng: pos.lng });
-          if (error) throw error;
-          toast('Transferred. You can now audit it.'); route();
+          await requestAssetTransfer([a.id], other.p.id, $('#xr').value, toStore, 'Found at a different project during audit');
+          route();
         } catch (e) { $('#xgo').disabled = false; fail(e); }
       };
       return;
@@ -876,10 +879,8 @@ async function viewAsset(id) {
   if ($('#tt')) $('#tt').onclick = async () => {
     try {
       const toStore = $('#tr').value === 'STORE';
-      const pos = await getPos(3000);
-      const { error } = await sb.rpc('transfer_asset', { p_asset: a.id, p_property: $('#tp').value, p_room: toStore ? null : $('#tr').value, p_to_store: toStore, p_note: $('#tn').value.trim() || null, p_lat: pos && pos.lat, p_lng: pos && pos.lng });
-      if (error) throw error;
-      toast('Asset transferred'); route();
+      await requestAssetTransfer([a.id], $('#tp').value, $('#tr').value, toStore, $('#tn').value.trim());
+      route();
     } catch (e) { fail(e); }
   };
 }
@@ -1563,10 +1564,16 @@ const confirmBox = (msg, ok = 'Confirm', danger = true) => new Promise(res => {
   let done = false;
   modal({ title: 'Please confirm', body: `<p>${esc(msg)}</p>`, save: ok, danger, onSave: () => { done = true; res(true); }, onCancel: () => { if (!done) res(false); } });
 });
-/* Transfer one asset to another room or project (uses transfer_asset, which also writes the move history) */
+/* Every asset transfer needs approval: this creates the transfer and sends it to the approvers in one step. */
+async function requestAssetTransfer(ids, pid, room, toStore, note) {
+  const r = await rpc('mto_request_assets', { p_assets: ids, p_property: pid, p_room: toStore ? null : room, p_to_store: !!toStore, p_note: note || null });
+  toast('Transfer ' + r.no + ' sent for approval');
+  return r;
+}
+/* Transfer one asset to another room or project (a transfer request: moves after it is approved) */
 function transferDialog(a, after) {
   const props = S.props, cur = a.property_id || (props[0] && props[0].id);
-  modal({ title: 'Transfer ' + tagOf(a) + ' (' + a.item_type + ')', save: 'Transfer', wide: false,
+  modal({ title: 'Transfer ' + tagOf(a) + ' (' + a.item_type + ')', save: 'Send for approval', wide: false,
     body: `<p class="mute">Now at <b>${esc(propName(a.property_id))}</b> / ${esc(roomLabel(a))}.</p>
       <div class="row"><div><label>To project</label><select id="xtp">${props.map(p => `<option value="${p.id}" ${p.id === cur ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
       <div><label>To room / store</label><select id="xtr"></select></div></div>
@@ -1578,10 +1585,7 @@ function transferDialog(a, after) {
     onSave: async () => {
       const toStore = $('#xtr').value === 'STORE', pid = $('#xtp').value;
       if (pid === a.property_id && (toStore ? a.in_store : $('#xtr').value === a.room_id)) throw new Error('The asset is already there. Choose a different room or project.');
-      const pos = await getPos(3000);
-      const { error } = await sb.rpc('transfer_asset', { p_asset: a.id, p_property: pid, p_room: toStore ? null : $('#xtr').value, p_to_store: toStore, p_note: mval('xtn') || null, p_lat: pos && pos.lat, p_lng: pos && pos.lng });
-      if (error) throw error;
-      toast('Asset transferred');
+      await requestAssetTransfer([a.id], pid, $('#xtr').value, toStore, mval('xtn'));
     },
     after });
 }
@@ -1777,15 +1781,14 @@ function mSpread(pid, fid, after) {
     } });
 }
 function mMove(ids, fromRoom, after) {
-  modal({ title: `Move ${ids.length} asset(s)`, save: 'Move', wide: true, after,
+  modal({ title: `Move ${ids.length} asset(s)`, save: 'Send for approval', wide: true, after,
     body: `<div class="row"><div><label>Project *</label><select id="mvp">${S.props.slice().sort(natSort).map(p => `<option value="${p.id}" ${p.id === fromRoom.property_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
       <div><label>Floor</label><select id="mvf"></select></div><div><label>Room type</label><select id="mvt"></select></div><div><label>Room / store *</label><select id="mvr"></select></div></div>
       <label>Note (optional)</label><input id="mvn">`,
     init: () => { wirePlace({ p: 'mvp', f: 'mvf', t: 'mvt', r: 'mvr', head: pid => { const p = propById(pid); return `<option value="">Choose room...</option><option value="STORE">Store${p && p.store_location ? ' - ' + esc(p.store_location) : ''}</option>`; } }); },
     onSave: async () => {
       const dest = $('#mvr').value, pid = $('#mvp').value; if (!dest) throw new Error('Choose a room or the store');
-      await inBatches(ids, 10, id => sb.rpc('transfer_asset', { p_asset: id, p_property: pid, p_room: dest === 'STORE' ? null : dest, p_to_store: dest === 'STORE', p_note: mval('mvn') || 'Moved from Structure view', p_lat: null, p_lng: null }));
-      toast(ids.length + ' asset(s) moved');
+      await requestAssetTransfer(ids, pid, dest, dest === 'STORE', mval('mvn') || 'Moved from Structure view');
     } });
 }
 function mStatus(ids, after) {
@@ -1851,6 +1854,8 @@ async function renderStructure(root, o) {
     const typeOrder = id => { const i = S.allRtypes.findIndex(t => t.id === id); return id ? (i < 0 ? 999 : i) : 1000; };
 
     let tree = '';
+    const cn = (S.company && S.company.name) || 'Company', allTot = sumC(Object.values(C.prop));
+    if (!q) tree += row(0, 'c:0', cn, { n: allTot.total, col: auditCol(allTot), open: true, kids: true });
     props.forEach(p => {
       const pr = rByP[p.id] || [], mrooms = pr.filter(rmatch);
       if (q && !p.name.toLowerCase().includes(q) && !mrooms.length) return;
@@ -1883,6 +1888,7 @@ async function renderStructure(root, o) {
     if (!tree) tree = '<p class="mute" style="padding:8px">Nothing found.</p>';
     $('#sttree', root).innerHTML = tree;
     $('#stdet', root).innerHTML = detail();
+    if ($('#stco', root)) settingsCompany($('#stco', root), full, reload);
     afterDetail();
   };
 
@@ -1893,6 +1899,7 @@ async function renderStructure(root, o) {
 
   const detail = () => {
     const [kind, a, b, c3] = parse(st.sel);
+    if (kind === 'c') return '<div id="stco"></div>';
     if (!kind || (kind === 'p' && !propById(a)) || (kind === 'r' && !roomById(a))) {
       const tot = sumC(Object.values(C.prop));
       return `<div class="card"><h3>Overview</h3>${donut([['Audited', tot.audited, C_OK], ['Not audited', tot.total - tot.audited, C_BAD]], tot.total ? Math.round(100 * tot.audited / tot.total) + '%' : '-', 'audited')}
@@ -1962,6 +1969,7 @@ async function renderStructure(root, o) {
     else if (kind === 'p') st.open[key] = true;
   };
   const choose = key => {
+    if (key === 'c:0') { st.sel = key; draw(); return; }
     if (st.sel === key && key[0] !== 'r' && !st.q) st.open[key] = !st.open[key]; else { if (st.sel !== key) st.pick.clear(); st.sel = key; reveal(key); }
     draw();
     if (window.innerWidth <= 760) $('#stdet', root).scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2070,6 +2078,7 @@ const natSort = (a, b) => String(a.name).localeCompare(String(b.name), undefined
 
 const LTABS = { floors: 'Floors', rooms: 'Rooms' };
 async function viewMasters(tab) {
+  if (!tab && mastersTabs().some(t => t[0] === 'structure')) return go('#/structure');
   if (tab === 'company' && S.mods.po && poCan('procurement', 'admin')) return go('#/po/companies');
   const full = can('procurement');
   if (!['company', 'floors', 'rtypes', 'rooms', 'cats'].includes(tab)) tab = 'company';
@@ -2092,7 +2101,7 @@ async function viewMasters(tab) {
 /* Structure: the visual Project > Floor > Room type > Room > Asset view (its own Settings entry) */
 async function viewStructure() {
   const full = can('procurement');
-  view.innerHTML = '<div id="sbody"></div>';
+  view.innerHTML = mastersStrip('structure') + '<div id="sbody"></div>';
   const reload = async () => { await loadMaster(); S.types = null; await viewStructure(); };
   try { await settingsStructure($('#sbody'), full, reload); } catch (e) { fail(e); }
 }
@@ -2102,7 +2111,7 @@ async function settingsStructure(body, full, reload) {
   const addLabel = vis ? '+ Add project' : SET.ltab === 'floors' ? '+ Add floors' : '+ Add rooms';
   const canAdd = vis ? full : true;
   body.innerHTML = `<div class="card">${pageHead('Structure', `<div class="seg"><button data-v="visual" class="${vis ? 'on' : ''}">Visual</button><button data-v="list" class="${vis ? '' : 'on'}">List</button></div>${canAdd ? addBtn('stadd', addLabel) : ''}`)}
-    <p class="mute" style="margin-top:0">Project &rarr; Floor &rarr; Room type &rarr; Room &rarr; Asset.</p><div id="stbox"></div></div>`;
+    <p class="mute" style="margin-top:0">Company &rarr; Project &rarr; Floor &rarr; Room type &rarr; Room &rarr; Asset.</p><div id="stbox"></div></div>`;
   body.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { SET.view = b.dataset.v; lsSet('am_struct_view', SET.view); settingsStructure(body, full, reload).catch(fail); });
   if ($('#stadd')) $('#stadd').onclick = () => {
     if (vis) mProp(null, reload);

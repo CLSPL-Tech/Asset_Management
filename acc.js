@@ -4,7 +4,7 @@
 /* module keys: the same as the database grid */
 const ACC_MODS = [
   ['indent', 'Indent', 1], ['rfq', 'RFQ2', 1], ['procure', 'Procure (PO / WO)', 1], ['receive', 'Receive', 1], ['pay', 'Pay', 1], ['install', 'Install', 1], ['discard', 'Discard', 1],
-  ['handover', 'Accounts handover', 1], ['inventory', 'Inventory', 0], ['mto', 'Material transfer', 1], ['asset', 'Asset Manager', 0],
+  ['handover', 'Send to Accounts', 1], ['inventory', 'Inventory', 0], ['mto', 'Material transfer', 1], ['asset', 'Asset Manager', 0],
   ['budget', 'Budget', 0], ['reports', 'Reports', 0], ['masters', 'Masters', 0], ['users', 'Users and settings', 0]];
 /* [module, can be limited to own records] */
 const ACC_ACTS = [['v', 'View'], ['c', 'Create'], ['e', 'Edit'], ['x', 'Cancel / Discard']];
