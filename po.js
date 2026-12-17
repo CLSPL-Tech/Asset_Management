@@ -208,10 +208,11 @@ async function poDocsLoad() {
   $('#pchips').innerHTML = `<button class="chip ${PL.st === '' ? 'on' : ''}" data-s="">All <small>${all}</small></button>` + stNames.map(s => `<button class="chip ${PL.st === s ? 'on' : ''}" data-s="${s}">${POSTAT[s]} <small>${counts[s]}</small></button>`).join('');
   $('#pchips').onclick = e => { const b = e.target.closest('button'); if (b) { PL.st = b.dataset.s; PL.page = 0; poDocsLoad(); } };
   const rows = res.data || [];
-  box.innerHTML = rows.length ? `<div class="tw"><table><thead><tr><th>Number</th><th>Type</th><th>Project</th><th>Vendor</th><th>Date</th><th>Narration</th><th class="num">Value</th><th>Status</th></tr></thead><tbody>${rows.map(r =>
+  const stc = (n, l) => `<div class="stat"><b>${n}</b><span>${l}</span></div>`;
+  box.innerHTML = `<div class="stats">${stc(all, 'Documents')}${stc(counts.draft, 'Draft')}${stc(counts.submitted, 'Awaiting approval')}${stc(counts.approved, 'Approved, to issue')}${stc(counts.issued, 'Issued')}</div>` + (rows.length ? `<div class="tw"><table><thead><tr><th>Number</th><th>Type</th><th>Project</th><th>Vendor</th><th>Date</th><th>Narration</th><th class="num">Value</th><th>Status</th></tr></thead><tbody>${rows.map(r =>
     `<tr class="clk" data-id="${r.id}"><td><b>${esc(r.doc_no)}</b>${r.is_test ? ' <span class="badge unassigned">demo</span>' : ''}</td><td>${esc(r.doc_type)}</td><td>${esc(r.project_name)}</td><td>${esc(r.vendor_name)}</td><td>${esc(poDate(r.doc_date))}</td><td class="cut">${esc(r.narration)}</td><td class="num">${poMoney0(r.grand_total)}</td><td>${poBadge(r.status)}</td></tr>`).join('')}</tbody></table></div>
     <p class="mute">Showing ${from + 1}-${from + rows.length} of ${total}</p><div class="pg"><button class="btn sec sm" id="pprev" ${PL.page ? '' : 'disabled'}>&larr; Prev</button> <button class="btn sec sm" id="pnext" ${from + rows.length >= total ? 'disabled' : ''}>Next &rarr;</button></div>`
-    : '<p class="mute">No documents match. Use + New PO / WO to create one.</p>';
+    : '<p class="mute">No documents match. Use + New PO / WO to create one.</p>');
   box.onclick = e => { const tr = e.target.closest('tr.clk'); if (tr) go('#/po/doc/' + tr.dataset.id); };
   const pv = $('#pprev'), nx = $('#pnext'); if (pv) pv.onclick = () => { PL.page--; poDocsLoad(); }; if (nx) nx.onclick = () => { PL.page++; poDocsLoad(); };
 }

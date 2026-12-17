@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Approval</title>
+<script src="config.js"></script>
+<style>
+  :root { --bg:#FAF5EE; --ink:#1B1B1B; --mute:#6B6B6B; --line:#E8DCCB; --acc:#B4532E; --card:#fff; --ok:#1f7a3a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { background:#111; color:#fff; padding:14px 20px; border-bottom:3px solid var(--acc); letter-spacing:.1em; font-size:13px; }
+  main { max-width:680px; margin:0 auto; padding:18px 14px 60px; }
+  h1 { font-family:Georgia, serif; font-size:24px; margin:6px 0 2px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin:14px 0; }
+  .mute { color:var(--mute); font-size:13.5px; }
+  .kv { display:grid; grid-template-columns:130px 1fr; gap:6px 12px; }
+  .kv b { font-weight:600; }
+  .big { font-size:22px; font-weight:700; }
+  textarea { width:100%; font:inherit; padding:8px 9px; border:1px solid #cfc3b0; border-radius:7px; background:#fff; color:var(--ink); min-height:70px; }
+  textarea:focus { outline:2px solid var(--acc); border-color:var(--acc); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+  button { font:inherit; border:0; border-radius:8px; padding:11px 22px; cursor:pointer; font-weight:600; color:#fff; }
+  .yes { background:var(--ok); } .no { background:#a3261f; } .q { background:#fff; color:var(--ink); border:1px solid #cfc3b0; }
+  button[disabled] { opacity:.6; cursor:default; }
+  .err { background:#fdecec; color:#8a1f1f; border:1px solid #f3c2c2; padding:9px 12px; border-radius:8px; margin:12px 0; }
+  .ok { background:#eaf5ec; color:#1f5e2c; border:1px solid #bfe0c5; padding:12px 14px; border-radius:8px; margin:12px 0; }
+  .flag { background:#fff7e0; border:1px solid #f0dca0; padding:9px 12px; border-radius:8px; margin:12px 0; }
+  .center { text-align:center; padding:36px 10px; }
+  ul { padding-left:18px; margin:6px 0; } li { margin:3px 0; font-size:14px; }
+  a { color:var(--acc); }
+</style>
+</head>
+<body>
+<header>CURATED LIVING SOLUTIONS &nbsp;|&nbsp; APPROVAL</header>
+<main id="app"><p class="mute">Loading...</p></main>
+<script>
+(function () {
+  var C = window.APP_CONFIG || {}, app = document.getElementById('app');
+  var token = new URLSearchParams(location.search).get('t') || '', D = null;
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var money = function (v) { return 'Rs. ' + (Math.round((parseFloat(v) || 0) * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  var ROUTES = { indent: 'indent', rfq: 'rfq', doc: 'doc', po: 'doc', wo: 'doc', receipt: 'receipt', invoice: 'invoice', install: 'install', discard: 'discard', mto: 'mto' };
+  var LABEL = { submitted: 'sent for approval', approved: 'approved', ultimate: 'approved (ultimate approver)', rejected: 'rejected', hold: 'put on hold', query: 'raised a query', reply: 'replied' };
+
+  function call(fn, body) {
+    return fetch(C.SUPABASE_URL + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { 'apikey': C.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) { throw new Error((j && j.message) || 'Something went wrong. Please try again.'); } return j; }); });
+  }
+  function message(title, text) { app.innerHTML = '<div class="card center"><h1>' + esc(title) + '</h1><p class="mute">' + esc(text) + '</p></div>'; }
+  function appLink() {
+    var base = location.href.replace(/[^\/]*$/, ''), r = ROUTES[D.entity];
+    return base + (r && D.entity_id ? '#/po/' + r + '/' + D.entity_id : '#/po/inbox');
+  }
+
+  function render(msg) {
+    var hist = (D.history || []).map(function (h) { return '<li>' + esc(h.who || '') + ' ' + esc(LABEL[h.action] || h.action) + (h.note ? ': ' + esc(h.note) : '') + '</li>'; }).join('');
+    app.innerHTML = '<h1>' + esc(D.step_label || 'Request') + ' approval</h1><p class="mute">For ' + esc(D.who || 'you') + '. This link is personal to you; please do not forward it.</p>' +
+      '<div class="card"><div class="kv"><span class="mute">Request</span><b>' + esc(D.title) + '</b>' +
+      (D.project ? '<span class="mute">Project</span><span>' + esc(D.project) + '</span>' : '') +
+      '<span class="mute">Requested by</span><span>' + esc(D.by) + '</span>' +
+      '<span class="mute">Amount</span><span class="big">' + esc(money(D.amount)) + '</span>' +
+      '<span class="mute">Your level</span><span>' + esc(D.level) + ' of ' + esc(D.levels) + '</span></div>' +
+      (hist ? '<p class="mute" style="margin:12px 0 0">So far</p><ul>' + hist + '</ul>' : '') +
+      '<p class="mute" style="margin-bottom:0">Need more detail? <a href="' + esc(appLink()) + '" target="_blank" rel="noopener">Open it in the app</a> (login needed).</p></div>' +
+      (D.flag === 'query' ? '<div class="flag"><b>Query raised' + (D.flag_by ? ' by ' + esc(D.flag_by) : '') + ':</b> ' + esc(D.flag_note) + '</div>' : '') +
+      (msg ? '<div class="ok">' + esc(msg) + '</div>' : '') +
+      '<div class="card"><label for="note" class="mute">Note (needed to reject or ask a question; optional to approve)</label><textarea id="note"></textarea>' +
+      '<div class="row"><button class="yes" id="bap">Approve</button><button class="no" id="bre">Reject</button><button class="q" id="bqu">Ask a question</button></div><div id="err"></div></div>';
+    document.getElementById('bap').onclick = function () { act('approve'); };
+    document.getElementById('bre').onclick = function () { act('reject'); };
+    document.getElementById('bqu').onclick = function () { act('query'); };
+  }
+
+  function act(kind) {
+    var note = document.getElementById('note').value.trim(), err = document.getElementById('err');
+    err.innerHTML = '';
+    if (kind !== 'approve' && !note) { err.innerHTML = '<div class="err">Write a note first.</div>'; return; }
+    var ask = { approve: 'Approve this request?', reject: 'Reject this request? It goes back to the person who sent it.', query: 'Send this question to the requester?' }[kind];
+    if (!window.confirm(ask)) return;
+    ['bap', 'bre', 'bqu'].forEach(function (id) { document.getElementById(id).disabled = true; });
+    call('appr_decide', { p_token: token, p_action: kind, p_note: note }).then(function (res) {
+      if (kind === 'query') { return call('appr_view', { p_token: token }).then(function (d) { D = d; render('Your question was sent. You can still approve or reject from this page.'); }); }
+      message(kind === 'approve' ? 'Approved' : 'Rejected', kind === 'approve' ? (res === 'approved' ? 'Thank you. The request is fully approved.' : 'Thank you. It has moved to the next approval level.') : 'Thank you. The request was rejected and sent back.');
+    }).catch(function (e) {
+      ['bap', 'bre', 'bqu'].forEach(function (id) { var b = document.getElementById(id); if (b) b.disabled = false; });
+      err.innerHTML = '<div class="err">' + esc(e.message) + '</div>';
+    });
+  }
+
+  if (!token) { message('Link not valid', 'This approval link is incomplete. Please use the link in your email.'); return; }
+  call('appr_view', { p_token: token }).then(function (d) {
+    D = d;
+    if (d.state === 'invalid') return message('Link not valid', 'This approval link was not recognised. Please use the link in your email, or open the app.');
+    if (d.state === 'used') return message('Already done', 'You have already ' + (d.used_action === 'reject' ? 'rejected' : 'approved') + ' this request. Thank you.');
+    if (d.state === 'expired') return message('Link expired', 'This link is older than 7 days. Please open the app to decide.');
+    if (d.state === 'closed') return message('No action needed', 'This request has already been decided, or has moved on to another approval level.');
+    render();
+  }).catch(function (e) { message('Something went wrong', e.message); });
+})();
+</script>
+</body>
+</html>

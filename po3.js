@@ -63,7 +63,9 @@ async function wfList(o) {
   const draw = () => {
     const q = st.q.toLowerCase();
     const list = rows.filter(r => (st.s === 'all' || (st.s === 'open' ? isOpen(r) : r.status === st.s)) && (!o.pass || o.pass(r, st)) && (!q || o.cols.some(c => String(c[1](r)).toLowerCase().includes(q))));
-    $('#wlb').innerHTML = (o.stats ? o.stats(list) : '') + (list.length ? `<div class="tw"><table><thead><tr>${o.cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="clk" data-id="${r.id}">${o.cols.map(c => `<td class="${c[2] || ''}">${c[3] ? c[1](r) : esc(c[1](r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${esc(o.empty || 'Nothing here.')}</p>`);
+    const defStats = l => { const keys = o.statuses.filter(s => !['cancelled', 'void'].includes(s)).slice(0, 4), n = s => l.filter(r => r.status === s).length, val = o.val ? l.reduce((t, r) => t + numv(o.val(r)), 0) : null;
+      return `<div class="stats"><div class="stat"><b>${l.length}</b><span>${esc(o.unit || 'Shown')}</span></div>${val == null ? '' : `<div class="stat"><b>${poShort(val)}</b><span>${esc(o.valLabel || 'Value')}</span></div>`}${keys.map(s => `<div class="stat"><b>${n(s)}</b><span>${esc(WFSTAT[s] || s)}</span></div>`).join('')}</div>`; };
+    $('#wlb').innerHTML = (o.stats ? o.stats(list) : defStats(list)) + (list.length ? `<div class="tw"><table><thead><tr>${o.cols.map(c => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="clk" data-id="${r.id}">${o.cols.map(c => `<td class="${c[2] || ''}">${c[3] ? c[1](r) : esc(c[1](r))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="mute">${esc(o.empty || 'Nothing here.')}</p>`);
     document.querySelectorAll('#wlc .chip').forEach(c => c.classList.toggle('on', c.dataset.s === st.s));
   };
   const chips = [['all', 'All'], ['open', 'Open'], ...o.statuses.filter(s => s !== 'open' && s !== 'all').map(s => [s, WFSTAT[s] || s])];
@@ -138,10 +140,9 @@ async function poIndents() {
     bar: (st, rows) => `<label class="inl">From <input type="date" data-xf="from" value="${esc(st.from || '')}"></label><label class="inl">To <input type="date" data-xf="to" value="${esc(st.to || '')}"></label>
       <select data-xf="type">${indOpts([['WRF', 'WRF'], ['MIS', 'MIS']], st.type, 'WRF and MIS')}</select>
       <select data-xf="proj">${indOpts(PO.projects.map(p => [p.id, p.name]), st.proj, 'All projects')}</select>
-      <select data-xf="mgr">${indOpts([...new Set(rows.map(r => r.project_manager).filter(Boolean))].sort().map(m => [m, m]), st.mgr, 'All project managers')}</select>
       <select data-xf="by">${indOpts([...new Set(rows.map(r => r.requested_by_name).filter(Boolean))].sort().map(m => [m, m]), st.by, 'All indenters')}</select>`,
     pass: (r, st) => (!st.from || String(r.created_at).slice(0, 10) >= st.from) && (!st.to || String(r.created_at).slice(0, 10) <= st.to) && (!st.type || r.indent_type === st.type)
-      && (!st.proj || r.project_id === st.proj) && (!st.mgr || r.project_manager === st.mgr) && (!st.by || r.requested_by_name === st.by),
+      && (!st.proj || r.project_id === st.proj) && (!st.by || r.requested_by_name === st.by),
     stats: list => { const n = s => list.filter(r => r.status === s).length; return `<div class="stats"><div class="stat"><b>${list.length}</b><span>Indents shown</span></div><div class="stat"><b>${poShort(list.reduce((t, r) => t + r._val, 0))}</b><span>Estimated value</span></div><div class="stat"><b>${n('submitted')}</b><span>In approval</span></div><div class="stat"><b>${n('approved') + n('sourcing')}</b><span>To order</span></div><div class="stat"><b>${n('ordered')}</b><span>Ordered</span></div></div>`; },
     cols: [['Number', r => `<b>${esc(r.indent_no)}</b>`, 'nw', 1], ['Type', r => r.indent_type || 'WRF'], ['Project', r => poProjName(r.project_id)], ['What for', r => r.title || '-', 'cut'], ['Required by', r => r.needed_by ? poDate(r.needed_by) : '-', 'nw'], ['Requested by', r => r.requested_by_name || ''],
       ['CAPEX / OPEX', r => r.expense_type || '-'], ['Lines', r => r._n, 'num'], ['Est. value', r => poMoney0(r._val), 'num'], ['Status', r => wfBadge(r.status), '', 1]],
@@ -155,7 +156,7 @@ function indRows(edit) {
     : `<tr><td>${i + 1}</td><td><b>${esc(it.item_name)}</b></td><td>${esc(it.description)}</td><td>${esc(it.unit)}</td><td class="num">${esc(numv(it.qty))}</td><td class="num">${poMoney(it.est_rate)}</td><td class="num">${esc(numv(it.gst))}%</td><td class="num">${poMoney(numv(it.qty) * numv(it.est_rate))}</td><td></td></tr>`).join('');
 }
 const indTotal = () => IN.items.reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0);
-const indHead = () => ({ title: mval('intitle'), needed_by: mval('inneed'), notes: mval('innotes'), billing_company_id: mval('incomp'), cost_center: mval('incc'), expense_type: mval('inexp'), budget: mval('inbud') });
+const indHead = d => ({ title: mval('intitle'), needed_by: mval('inneed'), notes: mval('innotes'), billing_company_id: mval('incomp'), cost_center: poProjName(d.project_id), expense_type: mval('inexp'), budget: mval('inbud') });
 const indPayload = () => IN.items.map(i => ({ item_code: i.item_code || '', item_name: i.item_name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: numv(i.qty), est_rate: numv(i.est_rate), gst: numv(i.gst), note: i.note || '' }));
 async function poIndent(id) {
   await poLoad();
@@ -181,9 +182,8 @@ async function poIndent(id) {
         <div class="wide2"><label>What is it for (required)</label>${edit ? `<input id="intitle" value="${esc(d.title)}">` : `<div class="ro">${esc(d.title) || '-'}</div>`}</div>
         <div><label>Required date</label>${edit ? `<input id="inneed" type="date" value="${esc(d.needed_by)}">` : `<div class="ro">${esc(d.needed_by ? poDate(d.needed_by) : '-')}</div>`}</div>
         <div><label>Type</label><div class="ro">${esc(d.indent_type === 'MIS' ? 'MIS - finished goods' : 'WRF - work at site')}</div></div>
-        <div><label>Project manager</label><div class="ro">${esc(d.project_manager) || '-'}</div></div>
         <div><label>Billing company</label>${edit ? `<select id="incomp"><option value="">Choose</option>${(PO.companies || []).filter(c => c.active || c.id === d.billing_company_id).map(c => `<option value="${c.id}" ${c.id === d.billing_company_id ? 'selected' : ''}>${esc(c.name)}${c.branch ? ' - ' + esc(c.branch) : ''}</option>`).join('')}</select>` : `<div class="ro">${esc(((PO.companies || []).find(c => c.id === d.billing_company_id) || {}).name) || '-'}</div>`}</div>
-        <div><label>Cost center</label>${edit ? `<input id="incc" value="${esc(d.cost_center)}">` : `<div class="ro">${esc(d.cost_center) || '-'}</div>`}</div>
+        <div><label>Cost center</label><div class="ro">${esc(poProjName(d.project_id)) || '-'}</div></div>
         <div><label>CAPEX or OPEX</label>${edit ? `<select id="inexp"><option value="">Choose</option>${['CAPEX', 'OPEX'].map(x => `<option ${d.expense_type === x ? 'selected' : ''}>${x}</option>`).join('')}</select>` : `<div class="ro">${esc(d.expense_type) || '-'}</div>`}</div>
         <div><label>Budget (Rs.)</label>${edit ? `<input id="inbud" type="number" min="0" step="any" value="${esc(d.budget)}">` : `<div class="ro">${d.budget == null ? '-' : poMoney0(d.budget)}</div>`}</div>
         <div class="wide2"><label>Site remarks</label>${edit ? `<textarea id="innotes" rows="2">${esc(d.notes)}</textarea>` : `<div class="ro">${esc(d.notes) || '-'}</div>`}</div></div></div>
@@ -200,7 +200,7 @@ async function poIndent(id) {
     $('#init').onclick = e => { const b = e.target.closest('[data-del]'); if (b) { IN.items.splice(Number(b.dataset.del), 1); fresh(); } };
     on3('infree', async () => { IN.items.push({ item_name: '', description: '', unit: '', qty: 1, est_rate: 0, gst: 18 }); fresh(); const l = document.querySelectorAll('#init tr[data-i]'); if (l.length) l[l.length - 1].querySelector('input').focus(); });
     on3('inpick', async () => itemPick(i => { IN.items.push({ item_code: i.code, item_name: i.name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: 1, est_rate: 0, gst: numv(i.gst) }); fresh(); }));
-    const save = async () => rpc('indent_save', { p_id: d.id, p_head: indHead(), p_items: indPayload() });
+    const save = async () => rpc('indent_save', { p_id: d.id, p_head: indHead(d), p_items: indPayload() });
     on3('insave', async () => { await save(); toast('Saved'); reload(); });
     on3('insub', async () => { if (!mval('inexp')) throw new Error('Choose CAPEX or OPEX first. It cannot be changed after the indent is submitted.'); await save(); const r = await rpc('indent_submit', { p_id: d.id }); toast(submitMsg(r)); reload(); });
   }
@@ -222,8 +222,8 @@ async function poIndentPrint(id) {
   const tot = items.reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0);
   view.innerHTML = `<div class="ph noprint"><h2>${esc(d.indent_no)} ${wfBadge(d.status)}</h2><div class="pa"><button class="btn sec" id="pback">&larr; Back</button><button class="btn" id="pprint">Print / Save as PDF</button></div></div>
     <div class="podoc"><div class="ctr"><div class="big"><b>${esc(co.name || pr.company_name || 'Curated Living Solutions')}</b></div><div class="tag">${d.indent_type === 'MIS' ? 'MATERIAL INDENT SLIP (MIS)' : 'WORK REQUISITION FORM (WRF)'}</div></div>
-      <table class="two"><tr><td><b>Indent No</b> : ${esc(d.indent_no)}<br><b>Project</b> : ${esc(pr.name)}<br><b>Project manager</b> : ${esc(d.project_manager)}<br><b>Raised by</b> : ${esc(d.requested_by_name)}</td>
-        <td><b>Billing company</b> : ${esc(co.name)}<br><b>Cost center</b> : ${esc(d.cost_center)}<br><b>CAPEX / OPEX</b> : ${esc(d.expense_type)}<br><b>Required date</b> : ${esc(d.needed_by ? poDate(d.needed_by) : '')}</td></tr></table>
+      <table class="two"><tr><td><b>Indent No</b> : ${esc(d.indent_no)}<br><b>Project</b> : ${esc(pr.name)}<br><b>Raised by</b> : ${esc(d.requested_by_name)}</td>
+        <td><b>Billing company</b> : ${esc(co.name)}<br><b>Cost center</b> : ${esc(pr.name)}<br><b>CAPEX / OPEX</b> : ${esc(d.expense_type)}<br><b>Required date</b> : ${esc(d.needed_by ? poDate(d.needed_by) : '')}</td></tr></table>
       <p><b>For</b> : ${esc(d.title)}<br><b>Budget</b> : ${d.budget == null ? '' : 'Rs. ' + poMoney0(d.budget)}<br><b>Site remarks</b> : ${esc(d.notes)}</p>
       <table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>Unit</th><th class="r">Qty</th><th class="r">Est. rate</th><th class="r">Est. amount</th></tr></thead><tbody>${items.map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.item_name)}</td><td>${esc(i.description)}</td><td>${esc(i.unit)}</td><td class="r">${esc(numv(i.qty))}</td><td class="r">${poMoney(i.est_rate)}</td><td class="r">${poMoney(numv(i.qty) * numv(i.est_rate))}</td></tr>`).join('')}
         <tr><td colspan="4" class="r"><b>Estimated total (before GST)</b></td><td class="r"><b>${poMoney(tot)}</b></td></tr></tbody></table>
@@ -433,7 +433,8 @@ async function poEmailCard(box, can_) {
     <label>Sender address (Gmail or Google Workspace)</label><input id="em_${k}_f" value="${esc(s['email_' + k + '_from'] || '')}" ${can_ ? '' : 'disabled'} placeholder="procurement@yourcompany.com">
     ${extra}<label>App password ${st[k] ? '<b>(saved)</b>' : '<b>(not saved)</b>'}</label><input id="em_${k}_p" type="password" autocomplete="new-password" ${can_ ? '' : 'disabled'} placeholder="${st[k] ? 'Type a new one only to replace it' : '16-letter app password from Google'}">`;
   box.innerHTML = `<h3 style="margin-top:0">Email sending (RFQ emails to vendors)</h3>
-    <p class="mute">When an RFQ is opened for quotes, each invited vendor is emailed from the account below, with their own quote link. Test mode sends every email to the test inbox only, with [TEST] in the subject. Live mode sends to the vendors.</p>
+    <p class="mute">This account sends two kinds of email. When an RFQ is opened for quotes, each invited vendor gets their own quote link. When something needs approval, the approvers of the current level get a link to approve, reject or ask a question without logging in. Test mode sends every email to the test inbox only, with [TEST] in the subject. Live mode sends to the vendors.</p>
+    <label>App address (used in the approval email links)</label><input id="em_url" value="${esc(s.app_url || '')}" ${can_ ? '' : 'disabled'} placeholder="https://yourname.github.io/Asset_Management/">
     <label>Mode in use</label><select id="em_mode" ${can_ ? '' : 'disabled'}><option value="test" ${mode === 'test' ? 'selected' : ''}>Test: send to the test inbox only</option><option value="live" ${mode === 'live' ? 'selected' : ''}>Live: send to the vendors</option></select>
     ${acct('test', 'Test account', `<label>Test inbox (where Test mode emails go)</label><input id="em_test_i" value="${esc(s.email_test_inbox || '')}" ${can_ ? '' : 'disabled'} placeholder="you@yourcompany.com">`)}
     ${acct('live', 'Live account', '')}
@@ -447,7 +448,8 @@ async function poEmailCard(box, can_) {
       const bad = x => x && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x);
       const tf = mval('em_test_f').trim(), lf = mval('em_live_f').trim(), ti = mval('em_test_i').trim();
       if (bad(tf) || bad(lf) || bad(ti)) throw new Error('One of the email addresses is not valid.');
-      const { error } = await sb.from('po_settings').upsert([{ key: 'email_mode', value: nm }, { key: 'email_test_name', value: mval('em_test_n').trim() }, { key: 'email_test_from', value: tf }, { key: 'email_test_inbox', value: ti },
+      if (mval('em_url').trim() && !/^https:\/\//.test(mval('em_url').trim())) throw new Error('The app address must start with https://');
+      const { error } = await sb.from('po_settings').upsert([{ key: 'email_mode', value: nm }, { key: 'app_url', value: mval('em_url').trim() }, { key: 'email_test_name', value: mval('em_test_n').trim() }, { key: 'email_test_from', value: tf }, { key: 'email_test_inbox', value: ti },
         { key: 'email_live_name', value: mval('em_live_n').trim() }, { key: 'email_live_from', value: lf }]); if (error) throw error;
       for (const k of ['test', 'live']) { const p = mval('em_' + k + '_p'); if (p && p.trim()) await rpc('email_pass_set', { p_which: k, p_pass: p }); }
       await poLoad(true); toast('Saved'); poEmailCard(box, can_).catch(fail);

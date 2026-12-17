@@ -242,3 +242,13 @@ Order: run `poschema32.sql` in the Supabase SQL editor; deploy the `send-rfq-ema
 - Getting an app password: Google Account of the sending address, turn on 2-step verification, then Security > App passwords, create one, paste it into the card. Google Workspace admins may need to allow it.
 - Deploy the function: Supabase dashboard > Edge Functions > Deploy a new function > Via Editor, name it `send-rfq-email`, paste the contents of `edge_send_rfq_email.ts`, keep "Verify JWT" on, Deploy. It uses port 465 (Supabase blocks the other mail ports). Gmail allows about 500 emails a day from a normal account.
 - Rollback: the commented block at the bottom of `poschema32.sql` (run `poschema29.sql` again for the old rfq_vq_accept), delete the function, and put back the previous po2.js, po3.js, po4.js and po5.js from GitHub history.
+
+## v33: approval emails, simpler Indent, cards, bottom Save
+
+1. Run `poschema33.sql` once in the Supabase SQL editor. It enables pg_net, adds the `app_url` setting, a hook secret in Vault, the `po_approval_tokens` table, the functions `appr_prepare`, `appr_view`, `appr_decide`, `appr_hook_ok` and a trigger on `po_requests`.
+2. Create a new Edge Function named `approval-mail` from `edge_approval_mail.ts`. Turn "Verify JWT" OFF for this function only (the database calls it, and it checks the hook secret itself). Leave `send-rfq-email` as it is.
+3. In PO settings, Email sending: save the sender, the Gmail app password and the App address (https://clspl-tech.github.io/Asset_Management/). Approval emails use the same Test or Live account. In Test mode every approval email goes to the test inbox with a [TEST] subject and a line saying who it would go to.
+4. How it works: when a request starts, or moves to its next level, the approvers of that level get an email with a personal link to `approve.html`. They can approve, reject or ask a question with no login. The link works once, for 7 days, and only while the request is still at that level. Rejecting or asking a question needs a note. The decision is recorded as that approver in the history.
+5. Approval levels: an approver with From amount 0 applies to every request at that step. Add Level 2, 3 and so on for approval in sequence.
+6. Rollback: `drop trigger po_req_notify on po_requests;` stops the emails. Approvals in the app are not affected.
+7. Also in v33: Indent cost center is the project name (read-only) and Project manager is removed; summary cards on RFQ2, Procure, Receive, Pay, Install and Discard lists; a Save button at the bottom of each form page.

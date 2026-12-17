@@ -350,3 +350,25 @@ ${itemTab}${billsTab}${unfin}
     } catch (er) { fail(er); } finally { sv.disabled = false; sv.textContent = 'Save PDF to Drive'; }
   };
 }
+
+/* ---------- Save button at the bottom of every module page ---------- */
+(function () {
+  const v = document.getElementById('view'); if (!v) return;
+  let busy = false;
+  const apply = () => {
+    if (busy) return; busy = true;
+    try {
+      const head = v.querySelector(':scope > .ph .pa') || v.querySelector('.ph .pa');
+      const btns = head ? [...head.querySelectorAll('button')].filter(b => b.id && /^save/i.test((b.textContent || '').trim()) && !/print/i.test(b.textContent)) : [];
+      const sig = btns.map(b => b.id).join(',');
+      const cur = v.querySelector(':scope > .pbar');
+      if (!btns.length) { if (cur) cur.remove(); return; }
+      if (cur && cur.dataset.sig === sig) return;
+      if (cur) cur.remove();
+      const bar = document.createElement('div'); bar.className = 'pbar'; bar.dataset.sig = sig; bar.style.cssText = 'display:flex;gap:8px;margin:18px 0 8px';
+      btns.forEach(b => { const c = document.createElement('button'); c.className = 'btn'; c.textContent = (b.textContent || 'Save').trim(); c.onclick = () => { const o = document.getElementById(b.id); if (o) o.click(); }; bar.appendChild(c); });
+      v.appendChild(bar);
+    } finally { busy = false; }
+  };
+  new MutationObserver(() => requestAnimationFrame(apply)).observe(v, { childList: true });
+})();
