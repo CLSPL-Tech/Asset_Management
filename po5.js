@@ -361,6 +361,7 @@ ${itemTab}${billsTab}${unfin}
       const head = v.querySelector(':scope > .ph .pa') || v.querySelector('.ph .pa');
       const btns = head ? [...head.querySelectorAll('button')].filter(b => b.id && /^save/i.test((b.textContent || '').trim()) && !/print/i.test(b.textContent)) : [];
       const sig = btns.map(b => b.id).join(',');
+      btns.forEach(b => { b.style.display = 'none'; });
       const cur = v.querySelector(':scope > .pbar');
       if (!btns.length) { if (cur) cur.remove(); return; }
       if (cur && cur.dataset.sig === sig) return;
