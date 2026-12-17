@@ -142,14 +142,14 @@ async function boot() {
     view.innerHTML = '<div class="card"><h2>Setup needed</h2><p>Open <b>config.js</b> and paste your Supabase URL and anon key. See SETUP.md.</p></div>'; return;
   }
   sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
-  $('#logout').onclick = async () => { await sb.auth.signOut(); S.profile = null; showLogin(); };
+  $('#logout').onclick = async e => { e.preventDefault(); await sb.auth.signOut(); S.profile = null; showLogin(); };
   const { data: { session } } = await sb.auth.getSession();
   if (session) await afterLogin(); else showLogin();
   window.addEventListener('hashchange', route);
 }
 
 function showLogin() {
-  document.body.classList.remove('hasside'); $('#side').innerHTML = ''; S.navMod = null; $('#nav').innerHTML = ''; $('#who').textContent = ''; $('#logout').style.display = 'none';
+  document.body.classList.remove('hasside'); $('#side').innerHTML = ''; $('#hgroups').innerHTML = ''; S.perms = null; S.accRole = null; S.navMod = null; $('#nav').innerHTML = ''; $('#who').textContent = ''; $('#logout').style.display = 'none';
   view.innerHTML = `<div class="card login">
     <img src="logo.png" alt="Curated Living Solutions">
     <h2>Sign in</h2>
@@ -179,7 +179,9 @@ async function afterLogin() {
     const pr = await sb.from('po_roles').select('role').eq('user_id', user.id).maybeSingle();   // table may not exist yet: ignore errors
     S.poRole = pr && !pr.error && pr.data ? pr.data.role : null;
     S.mods = { asset: pf.role !== 'pending', po: !!S.poRole };
-    $('#who').textContent = (pf.full_name || pf.email) + ' - ' + [S.mods.asset ? ROLE_LABEL[pf.role] : '', S.mods.po ? 'PO/WO ' + PO_ROLE_LABEL[S.poRole] : ''].filter(Boolean).join(', ');
+    S.perms = null; S.accRole = null; S.projLimit = null;
+    try { const { data: me, error: me_er } = await sb.rpc('acc_me'); if (!me_er && me) { S.perms = me.perms; S.accRole = me.role; S.projLimit = me.projects || null; } } catch (e) { /* before the roles are set up: the old roles decide */ }
+    accHeader(); accWatch();
     $('#logout').style.display = '';
     if (!S.mods.asset && !S.mods.po) {
       $('#nav').innerHTML = '';
@@ -199,7 +201,7 @@ const setItems = () => {
   const po = !!(S.mods && S.mods.po), pr = po && poCan('procurement', 'admin'), pa = po && poCan('admin'), ae = !!(S.mods && S.mods.asset) && canEdit(), ap = !!(S.mods && S.mods.asset) && can('procurement');
   return [
     { k: 'flow', t: 'Approval settings', h: '#/po/flow', ok: pa }, { k: 'masters', t: 'Masters', h: mastersHref(), ok: pr || ae },
-    { k: 'users', t: 'Users', h: '#/users', ok: pa || ap }, { k: 'check', t: 'Data check', h: '#/po/check', ok: pa },
+    { k: 'users', t: 'Users', h: '#/users', ok: pa || ap }, { k: 'roles', t: 'Roles', h: '#/roles', ok: pa }, { k: 'check', t: 'Data check', h: '#/po/check', ok: pa },
     { k: 'struct', t: 'Structure', h: '#/structure', ok: ae }, { k: 'import', t: 'Import', h: '#/import', ok: ae }].filter(x => x.ok);
 };
 /* Masters: one tab strip, top-down (organisation, places, assets, procurement). 'a' = asset side, 'p' = PO side */
@@ -232,18 +234,18 @@ function setNav() {
   $('#nav').innerHTML = '';
   const link = (k, t, po) => `<a href="#/${k}" data-v="${k}">${esc(t)}${po ? `<span class="sbd" data-b="${k}"></span>` : ''}</a>`;
   const groups = [];
-  if (S.mods.po) PO_SIDE(S.poRole).forEach(([g, items]) => groups.push([g, items.map(([k, t]) => link(k, t, true)), items[0][0]]));
-  if (S.mods.asset) { const tb = (TABS[S.profile.role] || []).filter(([k]) => !['report', 'settings'].includes(k)); if (tb.length) groups.push(['Asset Manager', tb.map(([k, t]) => link(k, t, false)), tb[0][0]]); }
-  const mg = [link('reports', 'Reports', false)]; if (setItems().length) mg.push('<a href="#/settings/home" data-v="settings">Settings</a>');
-  groups.push(['Manage', mg, 'reports']);
-  const h = '<div class="tn1">' + groups.map((g, i) => `<a class="tg" data-g="${i}" href="#/${g[2]}">${esc(g[0])}</a>`).join('') + '</div><div class="tn2">' + groups.map((g, i) => `<div class="tp" data-g="${i}">${g[1].join('')}</div>`).join('') + '</div>';
-  $('#side').innerHTML = h;
+  if (S.mods.po) PO_SIDE(S.poRole).forEach(([g, items]) => { const ok = items.filter(([k]) => !NAV_MODKEY[k] || perm(NAV_MODKEY[k], 'v') > 0); if (ok.length) groups.push([g, ok.map(([k, t]) => link(k, t, true)), ok[0][0]]); });
+  if (S.mods.asset && perm('asset', 'v') > 0) { const tb = (TABS[S.profile.role] || []).filter(([k]) => !['report', 'settings'].includes(k)); if (tb.length) groups.push(['Asset Manager', tb.map(([k, t]) => link(k, t, false)), tb[0][0]]); }
+  const mg = []; if (perm('reports', 'v') > 0 || S.mods.asset) mg.push(link('reports', 'Reports', false)); if (setItems().length) mg.push('<a href="#/settings/home" data-v="settings">Settings</a>');
+  if (mg.length) groups.push(['Manage', mg, mg.length === 1 && !perm('reports', 'v') && !S.mods.asset ? 'settings/home' : 'reports']);
+  $('#hgroups').innerHTML = groups.map((g, i) => `<a class="tg" data-g="${i}" href="#/${g[2]}">${esc(g[0])}</a>`).join('');
+  $('#side').innerHTML = '<div class="tn2">' + groups.map((g, i) => `<div class="tp" data-g="${i}">${g[1].join('')}</div>`).join('') + '</div>';
   if (S.mods.po) poSideCounts();
 }
 /* top bar: show the page links of the group that holds the current page */
 function syncTop() {
   const on = document.querySelector('#side .tp a.on'); const g = on ? on.closest('.tp').dataset.g : (document.querySelector('#side .tp.act') || {dataset: {}}).dataset.g || '0';
-  document.querySelectorAll('#side .tg, #side .tp').forEach(e => e.classList.toggle('act', e.dataset.g === g));
+  document.querySelectorAll('#hgroups .tg, #side .tp').forEach(e => e.classList.toggle('act', e.dataset.g === g));
 }
 async function poSideCounts() {
   const c = await poHomeCounts(); if (c.err) return;
@@ -265,6 +267,12 @@ async function route() {
   const hi = k => { document.querySelectorAll('#side .tp a').forEach(b => b.classList.toggle('on', b.dataset.v === k)); syncTop(); };
   if (parts[1] === 'reports') return go(S.mods.po ? '#/po/reports' : '#/report');
   if (parts[1] === 'settings' && parts[2] === 'home') { const it = setItems()[0]; if (!it) return go(landing()); return go(it.h); }
+  if (parts[1] === 'roles') {
+    if (!setItems().some(x => x.k === 'roles')) return go(landing());
+    hi('settings'); subBar('Settings', setItems(), 'roles');
+    try { await viewRoles(); } catch (e) { fail(e); }
+    return;
+  }
   if (parts[1] === 'users') {
     if (!setItems().some(x => x.k === 'users')) return go(landing());
     hi('settings'); subBar('Settings', setItems(), 'users');
@@ -2141,80 +2149,6 @@ function settingsCats(body, reload) {
   body.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { const [id, on] = b.dataset.tg.split(':'); setActive('asset_categories', id, on === '1', reload, 'this category').catch(fail); });
   body.querySelectorAll('[data-ce]').forEach(b => b.onclick = () => { const c = S.allCats.find(x => x.id === b.dataset.ce); modal({ title: 'Edit category', after: async () => { S.types = null; await reload(); }, body: `<label>Category name *</label><input id="mce" value="${esc(c.name)}"><p class="mute">Renaming also updates the category shown on existing assets.</p>`,
     onSave: async () => { const n = mval('mce'); if (!n) throw new Error('Type a name'); if (n !== c.name) { const { error } = await sb.rpc('rename_category', { p_cat: c.id, p_name: n }); if (error) throw error; } toast('Saved'); } }); });
-}
-
-/* ---------- Users: one list, both roles (Asset Manager and PO / WO) ---------- */
-async function viewUsers() {
-  const ap = S.mods.asset && can('procurement'), pa = S.mods.po && poCan('admin');
-  let data;
-  let seen = {};
-  if (pa) { const { data: d, error } = await sb.rpc('po_users_all'); if (error) throw error; data = d || []; try { const { data: si } = await sb.rpc('po_sign_ins'); (si || []).forEach(r => { seen[String(r.email).toLowerCase()] = r.last_sign_in; }); } catch (e) { /* column stays empty */ } }
-  else { const { data: raw, error } = await sb.from('profiles').select('*').order('created_at'); if (error) throw error; data = raw.map(u => ({ ...u, asset_role: u.role })); }
-  const dpm = {};
-  if (pa) { try { await poLoad(); const { data: rr } = await sb.from('po_roles').select('user_id,default_project_id'); (rr || []).forEach(r => { dpm[r.user_id] = r.default_project_id; }); } catch (e) { /* default project is optional */ } }
-  data = data.filter(u => u.asset_role === 'pending' && !u.blocked && !u.po_role).concat(data.filter(u => !(u.asset_role === 'pending' && !u.blocked && !u.po_role)));
-  const reload = () => viewUsers().catch(fail);
-  const call = async (payload, okMsg) => {
-    const { data: res, error: er } = await sb.functions.invoke('admin-users', { body: payload });
-    let msg = res && res.error;
-    if (er && !msg) { try { msg = (await er.context.json()).error; } catch (e) { msg = er.message; } }
-    if (msg) throw new Error(msg);
-    toast(okMsg);
-  };
-  const aLabel = r => r === 'pending' ? (S.mods.po ? 'No Asset Manager access' : 'Waiting for approval') : ROLE_LABEL[r] || r;
-  const me = u => u.id === S.profile.id;
-  view.innerHTML = `<div class="card">${pageHead('Users', (ap ? addBtn('uadd', '+ Add user') : '') + (pa ? '<button class="btn red" id="pclr">Remove demo documents</button>' : ''))}
-    <p class="mute" style="margin-top:0">One list for both: the Asset Manager role and the PO / WO role of each person. ${ap ? 'You create the login here and tell the person their email and temporary password. There is no sign-up on the login page.' : ''}</p>
-    <div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Asset Manager role</th>${S.mods.po ? '<th>PO / WO role</th>' : ''}${pa ? '<th>Default project</th>' : ''}<th>Access</th>${pa ? '<th>Last sign-in</th>' : ''}<th></th></tr></thead><tbody>
-    ${data.map(u => `<tr class="${u.blocked ? 'off' : ''}"><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td>
-      <td>${ap ? `<select data-u="${u.id}" ${me(u) ? 'disabled' : ''}>${Object.keys(ROLE_LABEL).map(r => `<option value="${r}" ${r === u.asset_role ? 'selected' : ''}>${esc(aLabel(r))}</option>`).join('')}</select>` : esc(aLabel(u.asset_role))}</td>
-      ${S.mods.po ? `<td>${pa ? `<select data-po="${u.id}"><option value="">No access</option>${Object.entries(PO_ROLE_LABEL).map(([k, t]) => `<option value="${k}" ${u.po_role === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : esc(PO_ROLE_LABEL[u.po_role] || 'No access')}</td>` : ''}
-      ${pa ? `<td>${u.po_role ? `<select data-dp="${u.id}"><option value="">None</option>${PO.projects.filter(p => p.active || p.id === dpm[u.id]).map(p => `<option value="${p.id}" ${dpm[u.id] === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : '<span class="mute">-</span>'}</td>` : ''}
-      <td>${u.blocked ? '<span class="badge damaged">Blocked</span>' : u.asset_role === 'pending' && !u.po_role ? '<span class="badge repairable">Waiting</span>' : '<span class="badge working">Active</span>'}</td>
-      ${pa ? `<td>${seen[String(u.email).toLowerCase()] ? esc(new Date(seen[String(u.email).toLowerCase()]).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })) : '<span class="mute">never</span>'}</td>` : ''}
-      <td class="num">${!ap ? '' : me(u) ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-en="${u.id}">Edit name</button> <button class="btn sec sm" data-pw="${u.id}">Set password</button> <button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button>`}</td></tr>`).join('')}
-    </tbody></table></div>
-    ${S.mods.po ? '<p class="mute"><b>PO / WO roles</b> - User: create and edit own drafts, view everything. Procurement: also issue, amend, edit masters. Admin: also users, approval settings, void.</p>' : ''}</div>`;
-  if (pa) $('#pclr').onclick = async () => { if (!(await confirmBox('Remove all demo (test) documents and their certificates? Real documents are not touched.', 'Remove demo documents'))) return; const { data: n, error: er } = await sb.rpc('po_clear_test'); if (er) return fail(er); toast(n + ' demo documents removed'); };
-  if (ap) $('#uadd').onclick = () => modal({
-    title: 'Add user', save: 'Create user', after: reload,
-    body: `<div class="row"><div><label>Name</label><input id="mun" autocomplete="off"></div><div><label>Email</label><input id="mue" type="email" autocomplete="off"></div>
-      <div><label>Asset Manager role</label><select id="mur">${['projects', 'auditor', 'procurement'].map(r => `<option value="${r}">${ROLE_LABEL[r]}</option>`).join('')}${S.mods.po ? '<option value="pending">No Asset Manager access</option>' : ''}</select></div>
-      ${pa ? `<div><label>PO / WO role</label><select id="mupo"><option value="">No access</option>${Object.entries(PO_ROLE_LABEL).map(([k, t]) => `<option value="${k}">${esc(t)}</option>`).join('')}</select></div>` : ''}
-      <div><label>Temporary password (min 8 characters)</label><input id="mup" type="text" autocomplete="off"></div></div>`,
-    onSave: async () => {
-      const role = $('#mur').value, p = { action: 'create', full_name: mval('mun'), email: mval('mue'), role: role === 'pending' ? 'auditor' : role, password: $('#mup').value };
-      if (!p.full_name || !p.email || p.password.length < 8) throw new Error('Enter name, email and a password of at least 8 characters');
-      await call(p, 'User created. Share the email and temporary password with them.');
-      const { data: pf } = await sb.from('profiles').select('id').ilike('email', p.email).maybeSingle();
-      if (pf && role === 'pending') { const { error: er } = await sb.from('profiles').update({ role: 'pending' }).eq('id', pf.id); if (er) throw er; }
-      if (pf && pa && $('#mupo') && $('#mupo').value) { const { error: er } = await sb.rpc('po_set_role', { p_user: pf.id, p_role: $('#mupo').value }); if (er) throw er; }
-    }
-  });
-  view.onchange = async e => {
-    const dp = e.target.closest('select[data-dp]');
-    if (dp) { const { error: er } = await sb.rpc('po_set_default_project', { p_user: dp.dataset.dp, p_project: dp.value || null }); if (er) { fail(er); return reload(); } toast('Default project saved'); return; }
-    const s = e.target.closest('select[data-u], select[data-po]'); if (!s) return;
-    if (s.dataset.u) { const { error: er } = await sb.from('profiles').update({ role: s.value }).eq('id', s.dataset.u); if (er) { fail(er); return reload(); } toast('Asset Manager role saved'); }
-    else { const { error: er } = await sb.rpc('po_set_role', { p_user: s.dataset.po, p_role: s.value || null }); if (er) { fail(er); return reload(); } toast('PO / WO role saved'); }
-  };
-  view.querySelectorAll('[data-blk]').forEach(b => b.onclick = async () => {
-    const [id, on] = b.dataset.blk.split(':');
-    if (on === '1' && !(await confirmBox('Block this user? They will not be able to sign in or see any data. Their history stays.', 'Block'))) return;
-    const { error: er } = await sb.from('profiles').update({ blocked: on === '1' }).eq('id', id);
-    if (er) fail(er); else { toast(on === '1' ? 'User blocked' : 'User unblocked'); reload(); }
-  });
-  view.querySelectorAll('[data-en]').forEach(b => b.onclick = () => { const u = data.find(x => x.id === b.dataset.en); modal({ title: 'Edit name', after: reload, body: `<label>Full name</label><input id="men" value="${esc(u.full_name)}"><p class="mute">${esc(u.email)}</p>`,
-    onSave: async () => { const n = mval('men'); if (!n) throw new Error('Type a name'); const { error: er } = await sb.from('profiles').update({ full_name: n }).eq('id', u.id); if (er) throw er; toast('Saved'); } }); });
-  view.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => modal({
-    title: 'Set password', save: 'Change password',
-    body: '<label>New temporary password (min 8 characters)</label><input id="mpw" type="text" autocomplete="off">',
-    onSave: async () => {
-      const pw = $('#mpw').value;
-      if (pw.length < 8) throw new Error('Password must be at least 8 characters');
-      await call({ action: 'set_password', user_id: b.dataset.pw, password: pw }, 'Password changed. Share it with the person.');
-    }
-  }));
 }
 
 boot();

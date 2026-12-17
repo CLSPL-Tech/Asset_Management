@@ -252,3 +252,14 @@ Order: run `poschema32.sql` in the Supabase SQL editor; deploy the `send-rfq-ema
 5. Approval levels: an approver with From amount 0 applies to every request at that step. Add Level 2, 3 and so on for approval in sequence.
 6. Rollback: `drop trigger po_req_notify on po_requests;` stops the emails. Approvals in the app are not affected.
 7. Also in v33: Indent cost center is the project name (read-only) and Project manager is removed; summary cards on RFQ2, Procure, Receive, Pay, Install and Discard lists; a Save button at the bottom of each form page.
+
+## v34b - one role per user, access per module, project limit
+
+Run `poschema34.sql` once in the Supabase SQL editor (safe to run again), then upload `index.html`, `app.js`, `acc.js`, `po2.js` and `po3.js`.
+
+- Each person has one role (Settings > Users). Roles are edited on Settings > Roles: for each part of the app, View / Create / Edit / Cancel-Discard, each for all records or own records only. Ready-made roles: Admin, Procurement, Requester, Accounts, Auditor. Existing users were moved to a role that keeps today's access (Admin, Procurement, Requester or a "Legacy: ..." role).
+- Project limit: per user, all projects or a chosen list (Users > Projects > Change). It is enforced in the database: documents, indents, RFQs, budgets, requests and everything that hangs on an order are hidden, and the budget, dashboard, handover list, inbox and menu counts only add up the allowed projects. Admins are never limited.
+- The old two roles still exist in the database as the backend ceiling. They are worked out from the single role, so the old rules keep protecting the data.
+- What the grid does in the screen: hides menu items and pages with no View, shows only own records in lists when View is "own", hides New buttons without Create, and hides Save / Submit / Issue style buttons without Create or Edit and Cancel / Void / Delete style buttons without Cancel. Create / Edit / Cancel for own records is held back by the backend ceiling (a "User" level person can edit only their own drafts).
+- Not limited by project (they are not tied to a project): stock, material transfers and discards.
+- Switch the project limit off without touching anything else: `create or replace function po_proj_unlimited() returns boolean language sql stable as $$ select true $$;` (and the same for `po_proj_ok(uuid)`). The roles tables can stay.

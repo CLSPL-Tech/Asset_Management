@@ -57,7 +57,8 @@ async function wfList(o) {
   const { data, error } = await sb.from(o.table).select(o.select || '*').order(o.order || 'created_at', { ascending: false }).limit(1000);
   if (error) throw error;
   const st = WL[o.key] || (WL[o.key] = { s: 'open', q: '' });
-  const rows = (data || []).map(o.map || (x => x));
+  const wm = WF_MODKEY[o.key];
+  const rows = (data || []).filter(r => !(wm && perm(wm, 'v') === 1 && r.created_by !== undefined && r.created_by !== S.userId)).map(o.map || (x => x));
   const isOpen = r => o.open.includes(r.status);
   const cnt = s => s === 'open' ? rows.filter(isOpen).length : s === 'all' ? rows.length : rows.filter(r => r.status === s).length;
   const draw = () => {
@@ -69,7 +70,7 @@ async function wfList(o) {
     document.querySelectorAll('#wlc .chip').forEach(c => c.classList.toggle('on', c.dataset.s === st.s));
   };
   const chips = [['all', 'All'], ['open', 'Open'], ...o.statuses.filter(s => s !== 'open' && s !== 'all').map(s => [s, WFSTAT[s] || s])];
-  view.innerHTML = `${pageHead(o.title, o.newBtn ? `<button class="btn" id="wlnew">${esc(o.newBtn)}</button>` : '')}${o.hint ? `<p class="mute">${esc(o.hint)}</p>` : ''}
+  view.innerHTML = `${pageHead(o.title, o.newBtn && !(wm && perm(wm, 'c') === 0) ? `<button class="btn" id="wlnew">${esc(o.newBtn)}</button>` : '')}${o.hint ? `<p class="mute">${esc(o.hint)}</p>` : ''}
     <div class="filters"><input id="wlq" placeholder="Search" value="${esc(st.q)}">${o.bar ? o.bar(st, rows) : ''}</div>
     <div class="chips" id="wlc">${chips.map(c => `<button class="chip" data-s="${c[0]}">${esc(c[1])} <small>${cnt(c[0])}</small></button>`).join('')}</div><div id="wlb"></div>`;
   $('#wlq').oninput = e => { st.q = e.target.value; draw(); };
