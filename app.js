@@ -434,7 +434,7 @@ async function viewSummary() {
       <div class="card"><h3>Audited vs not audited</h3>${donut([['Audited', s.audited, C_OK], ['Not audited', Math.max(0, s.total - s.unassigned.total - s.audited), C_BAD], ['Unassigned', s.unassigned.total, C_GREY]], (s.total - s.unassigned.total) ? Math.round(100 * s.audited / (s.total - s.unassigned.total)) + '%' : '-', 'audited')}</div>
     </div>
     <div class="dacc">
-    ${gAcc('Assets by project, audited vs not', `<div class="card" style="margin:0;border:0;box-shadow:none"><h3>Assets by project (audited vs not)</h3>${hbars(s.by_property.map(p => ({ label: p.name, segs: [[p.audited, C_OK, 'Audited'], [p.total - p.audited, C_BAD, 'Not audited']] })))}
+    ${gAcc('Assets by project, audited vs not', s.by_property.length + ' projects', `<div class="card" style="margin:0;border:0;box-shadow:none"><h3>Assets by project (audited vs not)</h3>${hbars(s.by_property.map(p => ({ label: p.name, segs: [[p.audited, C_OK, 'Audited'], [p.total - p.audited, C_BAD, 'Not audited']] })))}
       <div class="lg2"><span><i style="background:${C_OK}"></i>Audited</span><span><i style="background:${C_BAD}"></i>Not audited</span></div></div>`)}
     ${gAcc('Top items', 'Ten most common items', `<div class="card" style="margin:0;border:0;box-shadow:none"><h3>Top items</h3>${hbars(s.by_item.slice().sort((a, b) => b.total - a.total).slice(0, 10).map((i, k) => ({ label: i.item_type, segs: [[i.total, PALETTE[k % PALETTE.length], i.item_type]] })))}</div>`)}
     </div>
