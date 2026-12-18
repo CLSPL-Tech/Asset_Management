@@ -158,7 +158,7 @@ const PO_MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'O
 function poMonthLabel(l) { const m = /^(\d{4})-(\d{2})/.exec(String(l)); return m ? (PO_MN[Number(m[2]) - 1] || m[2]) + ' ' + m[1] : String(l); }
 const PDASH = { from: '', to: '', vend: '', proj: '', fy: null, tt: 'all', tr: null };
 /* dashboard groups: one joined block, each part rolled up until clicked */
-const dAcc = (title, hint, body) => `<details class="dgr"><summary><b>${title}</b><span class="mute">${hint || ''}</span></summary><div class="dgb">${body}</div></details>`;
+const dAcc = (title, hint, body, open) => `<details class="dgr"${open ? ' open' : ''}><summary><b>${title}</b><span class="mute">${hint || ''}</span></summary><div class="dgb">${body}</div></details>`;
 const dRank = (list, total) => (list || []).length ? `<div class="tw"><table><thead><tr><th>#</th><th>Name</th><th class="num">Spend</th><th class="num">Share</th></tr></thead><tbody>${list.map((v, i) => `<tr><td>${i + 1}</td><td>${esc(v.name)}</td><td class="num">${poMoney0(v.amount)}</td><td class="num">${Number(total) ? (100 * Number(v.amount) / Number(total)).toFixed(1) + '%' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="mute">No data.</p>';
 async function poDash() {
   await poLoad(); if (PDASH.fy == null) PDASH.fy = poFyNow();
@@ -407,14 +407,24 @@ async function poBudget() {
     $('#bfy').textContent = 'FY ' + poFyLabel(PB.fy) + ' (April ' + PB.fy + ' to March ' + (PB.fy + 1) + ')';
     $('#bbs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.b === PB.basis));
     const b = await rpc('po_budget_summary', { p_fy: PB.fy, p_project: PB.proj || null });
+    let tr = null; try { tr = await rpc('po_budget_trend', { p_fy: PB.fy, p_project: PB.proj || null }); } catch (e) { tr = null; }
+    if (!$('#bres')) return;   // you moved to another page before this finished loading
+    PB.tr = tr;
     const k = PB.basis === 'month' ? 'mtd' : PB.basis === 'ytd' ? 'ytd' : 'year';
     const lbl = PB.basis === 'month' ? (b.current ? 'this month' : 'no current month in this year') : PB.basis === 'ytd' ? 'to date' : 'full year';
     const row = r => { const bud = pbN(r['budget_' + k]), com = pbN(r['committed_' + k]), act = pbN(r['actual_' + k]), used = bud > 0 ? Math.round(100 * com / bud) : 0;
       return `<tr><td>${esc(r.name)}</td><td>${esc(r.et)}</td><td class="num">${bud ? poMoney0(bud) : '<span class="mute">none</span>'}</td><td class="num">${poMoney0(com)}</td><td class="num">${poMoney0(act)}</td><td class="num${bud > 0 && bud - com < 0 ? ' err' : ''}">${bud > 0 ? poMoney0(bud - com) : '-'}</td><td class="num"><span${pbCls(used, bud > 0)}>${bud > 0 ? used + '%' : '-'}</span></td><td class="num">${proc && (r.et === 'CAPEX' || r.et === 'OPEX') ? `<button class="btn sec sm" data-be="${r.project_id}:${r.et}">${pbN(r.budget_year) ? 'Edit' : 'Set'}</button>` : ''}</td></tr>`; };
     const tot = (b.totals || []).filter(x => x.et === 'CAPEX' || x.et === 'OPEX');
-    $('#bres').innerHTML = `<div class="stats">${tot.map(x => { const bud = pbN(x['budget_' + k]), com = pbN(x['committed_' + k]); return `<div class="stat"><b>${poShort(com)}</b><span>${esc(x.et)} committed of ${bud ? poShort(bud) : 'no budget'} (${lbl})</span></div>`; }).join('') || '<div class="stat"><b>-</b><span>No data</span></div>'}</div>
-      <div class="card">${(b.rows || []).length ? `<div class="tw"><table><thead><tr><th>Project</th><th>Type</th><th class="num">Budget (${lbl})</th><th class="num">Committed</th><th class="num">Actual</th><th class="num">Left</th><th class="num">Used</th><th></th></tr></thead><tbody>${b.rows.map(row).join('')}</tbody></table></div>` : '<p class="mute">No budget or spend for this financial year. ' + (proc ? 'Use "Set budget" to add one.' : '') + '</p>'}
-      <p class="mute">Committed is the latest issued PO / WO value, by document date. Actual is approved certificates and bills (net payable), by bill date. Left is budget less committed. Orders with no CAPEX / OPEX appear as "Not set". The financial year runs April to March.</p></div>`;
+    const byP = {}; (b.rows || []).filter(r => r.et === 'CAPEX' || r.et === 'OPEX').forEach(r => { const o = byP[r.project_id || r.name] = byP[r.project_id || r.name] || { name: r.name, bud: 0, com: 0 }; o.bud += pbN(r['budget_' + k]); o.com += pbN(r['committed_' + k]); });
+    const top = Object.values(byP).filter(o => o.bud > 0).sort((a, c) => c.com / c.bud - a.com / a.bud).slice(0, 6);
+    const dn = ['CAPEX', 'OPEX'].map((t, i) => { const x = tot.find(y => y.et === t); return [t, x ? pbN(x['committed_' + k]) : 0, i ? '#111111' : '#B5532D']; }).filter(p => p[1] > 0);
+    const charts = `<div class="dgrid"><div class="card" id="btrend">${poTrendHtml(tr, PB.tt)}</div><div>
+      <div class="card"><h3 style="margin-top:0">Committed, CAPEX and OPEX (${lbl})</h3>${dn.length ? donut(dn, poShort(dn.reduce((n, p) => n + p[1], 0)), 'committed', poShort) : '<p class="mute">Nothing committed yet.</p>'}</div>
+      <div class="card"><h3 style="margin-top:0">Budget used, top projects</h3>${top.length ? hbars(top.map(o => ({ label: o.name, segs: [[Math.min(o.com, o.bud), o.com > o.bud ? C_BAD : C_OK, 'Used'], [Math.max(0, o.bud - o.com), C_GREY, 'Left']] }))) + '<p class="mute">Red means committed is above budget.</p>' : '<p class="mute">No project budgets set.</p>'}</div></div></div>`;
+    $('#bres').innerHTML = charts + `<div class="stats">${tot.map(x => { const bud = pbN(x['budget_' + k]), com = pbN(x['committed_' + k]); return `<div class="stat"><b>${poShort(com)}</b><span>${esc(x.et)} committed of ${bud ? poShort(bud) : 'no budget'} (${lbl})</span></div>`; }).join('') || '<div class="stat"><b>-</b><span>No data</span></div>'}</div>
+      <div class="dacc">${dAcc('Budget by project', (b.rows || []).length + ' lines. Pick a project above to filter.', ((b.rows || []).length ? `<div class="tw"><table><thead><tr><th>Project</th><th>Type</th><th class="num">Budget (${lbl})</th><th class="num">Committed</th><th class="num">Actual</th><th class="num">Left</th><th class="num">Used</th><th></th></tr></thead><tbody>${b.rows.map(row).join('')}</tbody></table></div>` : '<p class="mute">No budget or spend for this financial year. ' + (proc ? 'Use "Set budget" to add one.' : '') + '</p>'), !!PB.proj)}</div>
+      <div class="card"><p class="mute">Committed is the latest issued PO / WO value, by document date. Actual is approved certificates and bills (net payable), by bill date. Left is budget less committed. Orders with no CAPEX / OPEX appear as "Not set". The financial year runs April to March.</p></div>`;
+    $('#btrend').onclick = e => { const bt = e.target.closest('[data-tt]'); if (bt) { PB.tt = bt.dataset.tt; $('#btrend').innerHTML = poTrendHtml(PB.tr, PB.tt); } };
     $('#bres').querySelectorAll('[data-be]').forEach(x => x.onclick = () => { const [p, t] = x.dataset.be.split(':'); poBudgetEdit(p, t, load); });
   };
   $('#bfp').onclick = () => { PB.fy--; load().catch(fail); };

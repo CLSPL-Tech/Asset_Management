@@ -61,7 +61,9 @@ function toast(msg, bad) {
   const t = $('#toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.style.display = 'block';
   clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4000);
 }
-const fail = e => { console.error(e); toast((e && e.message) || String(e), true); };
+let NAV_AT = 0; window.addEventListener('hashchange', () => { NAV_AT = Date.now(); });
+// a page that finishes loading after you have already left it can no longer find its place on screen: ignore that, show real errors
+const fail = e => { console.error(e); const m = (e && e.message) || String(e); if (Date.now() - NAV_AT < 8000 && /Cannot (set|read) propert(y|ies) of null/.test(m)) return; toast(m, true); };
 const go = h => { location.hash = h; };
 const warrantyText = a => {
   if (!a.warranty_until) return '-';
@@ -402,6 +404,7 @@ function wirePlace(o) {
 }
 
 /* ---------- Summary (calculated in the database) ---------- */
+const gAcc = (title, hint, body) => `<details class="dgr"><summary><b>${title}</b><span class="mute">${hint || ''}</span></summary><div class="dgb">${body}</div></details>`;
 async function viewSummary() {
   view.innerHTML = '<p class="mute">Calculating...</p>';
   const { data: s, error } = await sb.rpc('asset_summary');
@@ -413,6 +416,7 @@ async function viewSummary() {
   const matrix = s.by_property.map(p => `<tr><td>${esc(p.name)}</td>${types.map(t => `<td class="num">${cell.get(p.id + '|' + t) || ''}</td>`).join('')}<td class="num"><b>${p.total}</b></td></tr>`).join('');
   const matrixU = s.unassigned.total ? `<tr><td><i>Unassigned</i></td>${types.map(t => `<td class="num">${cell.get('null|' + t) || ''}</td>`).join('')}<td class="num"><b>${s.unassigned.total}</b></td></tr>` : '';
   const alertsHtml = await assetAlertsHtml();
+  if (!(location.hash || '').startsWith('#/summary')) return;   // you moved to another page before this finished loading
   view.innerHTML = `
     ${alertsHtml}<div class="stats">
       <div class="stat"><b>${s.total}</b><span>Total assets</span></div>
@@ -429,13 +433,15 @@ async function viewSummary() {
       <div class="card"><h3>Condition</h3>${donut([['Working', s.working, C_OK], ['Repairable', s.repairable, C_WARN], ['Damaged', s.damaged, C_BAD], ['Unassigned', s.unassigned.total, C_GREY]], s.total, 'assets')}</div>
       <div class="card"><h3>Audited vs not audited</h3>${donut([['Audited', s.audited, C_OK], ['Not audited', Math.max(0, s.total - s.unassigned.total - s.audited), C_BAD], ['Unassigned', s.unassigned.total, C_GREY]], (s.total - s.unassigned.total) ? Math.round(100 * s.audited / (s.total - s.unassigned.total)) + '%' : '-', 'audited')}</div>
     </div>
-    <div class="card"><h3>Assets by project (audited vs not)</h3>${hbars(s.by_property.map(p => ({ label: p.name, segs: [[p.audited, C_OK, 'Audited'], [p.total - p.audited, C_BAD, 'Not audited']] })))}
-      <div class="lg2"><span><i style="background:${C_OK}"></i>Audited</span><span><i style="background:${C_BAD}"></i>Not audited</span></div></div>
-    <div class="card"><h3>Top items</h3>${hbars(s.by_item.slice().sort((a, b) => b.total - a.total).slice(0, 10).map((i, k) => ({ label: i.item_type, segs: [[i.total, PALETTE[k % PALETTE.length], i.item_type]] })))}</div>
-    <p class="mute" style="margin:0 4px 8px">Tap a project or item row below to see its assets.</p>
-    <div class="card"><h2>Project-wise</h2><div class="tw"><table>${head('Project', true)}${s.by_property.map(p => row(p.name, p, true, 'data-p="' + p.id + '"')).join('') || '<tr><td>No projects yet</td></tr>'}${s.unassigned.total ? `<tr class="clk" data-p="__none"><td><i>Unassigned</i></td><td class="num">${s.unassigned.total}</td><td></td><td></td><td></td><td></td><td></td><td class="num">${money(s.unassigned.cost)}</td></tr>` : ''}</table></div></div>
-    <div class="card"><h2>Item-wise</h2><div class="tw"><table>${head('Item')}${s.by_item.map(i => row(i.item_type, i, false, 'data-i="' + esc(i.item_type) + '"')).join('') || '<tr><td>No assets yet</td></tr>'}</table></div></div>
-    <div class="card"><h2>Project x Item (count)</h2><div class="tw"><table><tr><th>Project</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr>${matrix}${matrixU}</table></div></div>`;
+    <div class="dacc">
+    ${gAcc('Assets by project, audited vs not', `<div class="card" style="margin:0;border:0;box-shadow:none"><h3>Assets by project (audited vs not)</h3>${hbars(s.by_property.map(p => ({ label: p.name, segs: [[p.audited, C_OK, 'Audited'], [p.total - p.audited, C_BAD, 'Not audited']] })))}
+      <div class="lg2"><span><i style="background:${C_OK}"></i>Audited</span><span><i style="background:${C_BAD}"></i>Not audited</span></div></div>`)}
+    ${gAcc('Top items', 'Ten most common items', `<div class="card" style="margin:0;border:0;box-shadow:none"><h3>Top items</h3>${hbars(s.by_item.slice().sort((a, b) => b.total - a.total).slice(0, 10).map((i, k) => ({ label: i.item_type, segs: [[i.total, PALETTE[k % PALETTE.length], i.item_type]] })))}</div>`)}
+    </div>
+    <p class="mute" style="margin:8px 4px">Open a group below, then tap a project or item row to see its assets.</p>
+    <div class="dacc">${gAcc('Project-wise', s.by_property.length + ' projects', `<div class="card" style="margin:0;border:0;box-shadow:none"><h2>Project-wise</h2><div class="tw"><table>${head('Project', true)}${s.by_property.map(p => row(p.name, p, true, 'data-p="' + p.id + '"')).join('') || '<tr><td>No projects yet</td></tr>'}${s.unassigned.total ? `<tr class="clk" data-p="__none"><td><i>Unassigned</i></td><td class="num">${s.unassigned.total}</td><td></td><td></td><td></td><td></td><td></td><td class="num">${money(s.unassigned.cost)}</td></tr>` : ''}</table></div></div>`)}
+    ${gAcc('Item-wise', s.by_item.length + ' items', `<div class="card" style="margin:0;border:0;box-shadow:none"><h2>Item-wise</h2><div class="tw"><table>${head('Item')}${s.by_item.map(i => row(i.item_type, i, false, 'data-i="' + esc(i.item_type) + '"')).join('') || '<tr><td>No assets yet</td></tr>'}</table></div></div>`)}
+    ${gAcc('Project x Item (count)', 'Count of each item in each project', `<div class="card" style="margin:0;border:0;box-shadow:none"><h2>Project x Item (count)</h2><div class="tw"><table><tr><th>Project</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr>${matrix}${matrixU}</table></div></div>`)}</div>`;
   view.onclick = e => {
     const tr = e.target.closest('tr[data-p],tr[data-i]'); if (!tr) return;
     resetList(tr.dataset.p ? { fp: tr.dataset.p } : { ft: tr.dataset.i });
