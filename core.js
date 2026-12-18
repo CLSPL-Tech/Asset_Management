@@ -147,6 +147,6 @@ function donut(parts, centre, sub, fmt) {      // parts: [[label, value, colour]
 function hbars(rows, opts) {     // rows: [{label, segs:[[value, colour, name]]}] stacked horizontal bars
   const sq = !!(opts && opts.sqrt), sc = v => sq ? Math.sqrt(Math.max(0, v)) : v;
   const max = Math.max(1, ...rows.map(r => sc(r.segs.reduce((n, s) => n + Number(s[0]), 0))));
-  return `<div class="hb">${rows.map(r => { const t = r.segs.reduce((n, s) => n + Number(s[0]), 0); return `<div class="hbr"><div class="hbl" title="${esc(r.label)}">${esc(r.label)}</div><div class="hbt"><div class="hbw" style="width:${Math.max(t ? 2 : 0, 100 * sc(t) / max)}%">${r.segs.filter(s => Number(s[0]) > 0).map(s => `<span style="flex:${s[0]};background:${s[1]}" title="${esc(s[2] || '')}: ${s[0]}"></span>`).join('')}</div></div><div class="hbn">${r.note != null ? esc(r.note) : t}</div></div>`; }).join('')}</div>`;
+  return `<div class="hb">${rows.map(r => { const t = r.segs.reduce((n, s) => n + Number(s[0]), 0); return `<div class="hbr"><div class="hbl" title="${esc(r.label)}">${esc(r.label)}</div><div class="hbt"><div class="hbw" style="width:${Math.max(t ? 2 : 0, 100 * sc(t) / max)}%">${r.segs.filter(s => Number(s[0]) > 0).map(s => `<span style="flex:${s[0]};background:${s[1]}" title="${esc(s[2] || '')}: ${money(s[0])}"></span>`).join('')}</div></div><div class="hbn">${r.note != null ? esc(r.note) : money(t)}</div></div>`; }).join('')}</div>`;
 }
 
