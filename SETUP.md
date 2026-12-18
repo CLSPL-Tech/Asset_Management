@@ -1,6 +1,8 @@
 # Asset Manager - setup (about 20 minutes)
 
-Files: `index.html`, `app.js`, `config.js` (the web app), `schema.sql` (the database), `asset_import_template.csv` (example import file).
+> **Important, from v44:** `app.js` no longer exists. It was split into ten files that `index.html` loads in this order: `core.js`, `router.js`, `assets.js`, `labels.js`, `scan.js`, `import.js`, `audit.js`, `structure.js`, `settings.js`, `main.js`. Every older instruction below that says "upload `app.js`" now means "upload those ten files" (only the ones that changed). `backup.js` (the Backup download in App settings) loads before them. The old `app.js` may still sit in the repository but nothing loads it. Browser tests are in the `tests` folder (see `tests/README.md`).
+
+Files: `index.html`, the app scripts, `config.js` (the web app), `schema.sql` (the database), `asset_import_template.csv` (example import file).
 
 ## 1. Create a free Supabase account and project
 1. Go to supabase.com, click **Start your project**, sign in with GitHub or email.
@@ -21,7 +23,7 @@ Files: `index.html`, `app.js`, `config.js` (the web app), `schema.sql` (the data
 **Authentication** > **Sign In / Providers** > **Email**: turn **Confirm email** off.
 
 ## 5. Put the app online (needed for phone camera and location)
-Netlify Drop: app.netlify.com/drop, drag the folder holding `index.html`, `app.js` and `config.js`. You get an https address. Optionally put that address into `APP_URL` in `config.js` and upload again, so QR codes always use it.
+Netlify Drop: app.netlify.com/drop, drag the folder holding `index.html`, every `.js` file and `config.js`. You get an https address. Optionally put that address into `APP_URL` in `config.js` and upload again, so QR codes always use it.
 
 ## 6. First login
 1. In the app type your name, email, password and click **Create account**. You see "Waiting for approval".
@@ -68,7 +70,7 @@ Rules:
 
 ## Upgrading to a newer version
 1. Supabase > SQL Editor > paste the new `schema.sql` > Run. It is safe on top of existing data.
-2. On GitHub, upload the new `app.js` and `index.html` (Add file > Upload files, same names, commit).
+2. On GitHub, upload the new script files and `index.html` (Add file > Upload files, same names, commit).
 3. **Do not upload `config.js` again** unless the keys changed. The copy in the zip may hold placeholders, and uploading it would break the live site.
 4. Hard-refresh the app (Ctrl+F5). GitHub Pages can take a minute or two to update.
 
