@@ -313,7 +313,7 @@ async function poDoc(id) {
         ${ta('pdadd', 'Additional terms (one per line)', d.additional_terms, 3)}${f('pdsan', 'Sanctioned by', d.sanctioned_by)}${f('pdaut', 'Authorised signatory', d.authorised_by)}</div>
         <p class="mute">The standard clauses come from Masters &gt; Terms. They are added on the printed document.</p></div>
     </div><div>
-      <div class="card sticky"><h3 style="margin-top:0">Totals</h3><div id="pdtot"></div></div>
+      <div class="card"><h3 style="margin-top:0">Totals</h3><div id="pdtot"></div></div>
       <div class="card"><h3 style="margin-top:0">Versions</h3>${(vs.data || []).map(v => `<div class="trow vrow ${v.id === d.id ? 'cur' : ''}" data-id="${v.id}"><span>${poVer(v.amend_no)} ${poBadge(v.status)}</span><b>${poMoney0(v.grand_total)}</b></div>`).join('')}</div>
       ${(ce.data || []).length ? `<div class="card"><h3 style="margin-top:0">Advance certificates</h3>${ce.data.map(c => `<div class="trow vrow" data-cert="${c.id}"><span>${esc(poDate(c.created_at))} ${esc(c.invoice_no || '')}</span><b>${poMoney0(c.result.advance_total)}</b></div>`).join('')}</div>` : ''}
       <div id="flowbox"></div><div id="filesbox"></div>
