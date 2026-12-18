@@ -312,13 +312,13 @@ async function poCompanies() {
 
 /* ---------- Data check and sign-ins ---------- */
 const DC = { f: 'bad' };
-const DC_GO = [[/no items|snapshot|without a vendor|amendment/i, '#/po/docs', 'Open orders'], [/vendor/i, '#/po/masters/vendors', 'Open vendors'], [/project/i, '#/po/masters/projects', 'Open projects'], [/items with/i, '#/po/masters/items', 'Open items'], [/approvals waiting/i, '#/po/inbox', 'Open approvals']];
+const DC_GO = [[/nobody set|approvals on/i, '#/po/flow', 'Open approval settings'], [/3-way|invoice/i, '#/po/invoices', 'Open invoices'], [/no items|snapshot|without a vendor|amendment/i, '#/po/docs', 'Open orders'], [/vendor/i, '#/po/masters/vendors', 'Open vendors'], [/project/i, '#/po/masters/projects', 'Open projects'], [/items with/i, '#/po/masters/items', 'Open items'], [/approvals waiting/i, '#/po/inbox', 'Open approvals']];
 async function poDataCheck() {
   const rows = (await rpc('po_data_check')).map(r => ({ ...r, n: Number(r.count) || 0 })).sort((a, b) => b.n - a.n);
   const bad = rows.filter(r => r.n > 0), ok = rows.filter(r => r.n === 0), tot = bad.reduce((t, r) => t + r.n, 0);
   const col = n => n >= 10 ? '#e11d48' : n > 0 ? '#f59e0b' : '#16a34a', show = DC.f === 'all' ? rows : DC.f === 'ok' ? ok : bad;
   const card = r => { const ex = String(r.detail || '').split(', ').filter(Boolean), g = DC_GO.find(x => x[0].test(r.check));
-    return `<div class="dccard" style="border-top-color:${col(r.n)}"><div class="dcn" style="color:${col(r.n)}">${r.n}</div><div class="dct">${esc(r.check)}</div>
+    const lk = g && r.n ? g[1] : ''; return `<div class="dccard ${lk ? 'dcl' : ''}" ${lk ? `data-go="${lk}" tabindex="0" role="link" title="${esc(g[2])}"` : ''} style="border-top-color:${col(r.n)}"><div class="dcn" style="color:${col(r.n)}">${r.n}</div><div class="dct">${esc(r.check)}</div>
       ${ex.length ? `<div class="dcx">${ex.slice(0, 6).map(x => `<span>${esc(x)}</span>`).join('')}${r.n > 6 ? `<span>+ ${r.n - 6} more</span>` : ''}</div>` : `<div class="mute">${r.n ? '' : 'Nothing to fix.'}</div>`}
       ${g && r.n ? `<div class="dcg"><a class="btn sec sm" href="${g[1]}">${g[2]}</a></div>` : ''}</div>`; };
   view.innerHTML = `${pageHead('Data check', '')}<p class="mute">Read-only checks on the procurement data. Nothing here changes any record. Fix the items on each card where they are kept, then open this page again.</p>
@@ -326,6 +326,7 @@ async function poDataCheck() {
     <div class="filters">${[['bad', 'Need attention ' + bad.length], ['ok', 'Clean ' + ok.length], ['all', 'All ' + rows.length]].map(x => `<button class="chip ${DC.f === x[0] ? 'on' : ''}" data-f="${x[0]}">${x[1]}</button>`).join('')}</div>
     ${show.length ? `<div class="dcgrid">${show.map(card).join('')}</div>` : `<div class="card"><p>${DC.f === 'bad' ? 'Everything looks clean. Nothing needs attention.' : 'No checks in this view.'}</p></div>`}`;
   view.querySelectorAll('[data-f]').forEach(b => { b.onclick = () => { DC.f = b.dataset.f; poDataCheck().catch(fail); }; });
+  view.querySelectorAll('.dccard[data-go]').forEach(c => { c.onclick = () => go(c.dataset.go); c.onkeydown = e => { if (e.key === 'Enter') go(c.dataset.go); }; });
 }
 
 /* ---------- vendor onboarding ---------- */

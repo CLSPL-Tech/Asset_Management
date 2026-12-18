@@ -8,10 +8,20 @@ const S = { profile: null, props: [], rooms: [], types: null, printPre: null,
   allProps: [], allRooms: [], floors: [], allFloors: [], rtypes: [], allRtypes: [], cats: [], allCats: [], items: [], allItems: [], company: null };
 let sb = null;
 const LABEL_TITLE = (CFG && CFG.LABEL_TITLE) || 'CLSPL Asset';
-document.documentElement.style.setProperty('--lbl', ((window.APP_CONFIG && Number(window.APP_CONFIG.LABEL_MM)) || 50) + 'mm');
+/* label size: set on the Print QR page, remembered on this device; A4 layout (10 mm margins, 5 mm gap) works out columns, rows and text size */
+const LBL = { w: 50, h: 50, cols: 3, rows: 5, per: 15 };
+function setLabelSize(w, h) {
+  const cl = (v, d) => { v = Number(v); return v >= 20 && v <= 190 ? Math.round(v) : d; };
+  LBL.w = cl(w, 50); LBL.h = cl(h, 50);
+  LBL.cols = Math.max(1, Math.floor((200 + 5) / (LBL.w + 5))); LBL.rows = Math.max(1, Math.floor((277 + 5) / (LBL.h + 5))); LBL.per = LBL.cols * LBL.rows;
+  const st = document.documentElement.style, m = Math.min(LBL.w, LBL.h);
+  st.setProperty('--lw', LBL.w + 'mm'); st.setProperty('--lh', LBL.h + 'mm'); st.setProperty('--cols', LBL.cols);
+  st.setProperty('--qr', Math.min(LBL.w * 0.65, LBL.h * 0.58).toFixed(1) + 'mm'); st.setProperty('--ls', Math.min(2.5, Math.max(0.6, m / 50)).toFixed(2));
+  try { localStorage.setItem('lblsize', LBL.w + 'x' + LBL.h); } catch (e) { /* storage blocked */ }
+}
+{ let w = (window.APP_CONFIG && Number(window.APP_CONFIG.LABEL_MM)) || 50, h = w; try { const s = (localStorage.getItem('lblsize') || '').split('x'); if (s.length === 2) { w = s[0]; h = s[1]; } } catch (e) { /* storage blocked */ } setLabelSize(w, h); }
 const PAGE = 50;        // rows per page in the asset list
-const LABEL_MM = (window.APP_CONFIG && Number(window.APP_CONFIG.LABEL_MM)) || 50; // label size in mm
-const LABELS_PER = 90;  // labels per print batch (6 A4 sheets of 15)
+const LABELS_PER = () => LBL.per * 6;  // labels shown per batch: 6 A4 sheets
 const CHUNK = 500;      // rows per request when creating many assets
 
 const TABS = {
@@ -221,14 +231,18 @@ function openItem(it) { go(it.h); }
 const SET_ACT = [['flow', /^#\/po\/flow/], ['users', /^#\/(users|roles)/], ['terms', /^#\/po\/masters\/terms/], ['appset', /^#\/po\/masters\/settings/], ['structure', /^#\/structure/], ['company', /^#\/(masters\/company|po\/companies)/],
   ['projects', /^#\/po\/masters\/projects/], ['floors', /^#\/masters\/floors/], ['rtypes', /^#\/masters\/rtypes/], ['rooms', /^#\/masters\/rooms/], ['cats', /^#\/masters\/cats/], ['items', /^#\/(po\/masters\/items|assets|properties)/], ['vendors', /^#\/po\/(masters\/vendors|vendors|vendor)/]];
 const setActiveKey = () => { const h = location.hash || ''; const m = SET_ACT.find(x => x[1].test(h)); return m ? m[0] : ''; };
+/* Settings: first-level pages sit in the top tab bar like every other group; a page with its own sections (Masters, App settings) shows them on the left */
+const MASTER_KEYS = ['structure', 'company', 'projects', 'floors', 'rtypes', 'rooms', 'cats', 'items', 'vendors'];
+const setTopKey = () => { const k = setActiveKey(); return MASTER_KEYS.includes(k) ? 'masters' : (k || 'masters'); };
 function setMenu() {
   const bar = $('#subbar'); if (!bar) return;
+  const top = setTopKey(), act = setActiveKey(), sec = (typeof PMT !== 'undefined' && PMT.sec) || 'sig';
+  let title = '', rows = '';
+  if (top === 'masters') { title = 'Masters'; rows = mastersTabs().map(t => `<a class="sni ${act === t[0] ? 'on' : ''}" href="${t[3]}">${esc(t[1])}</a>`).join(''); }
+  else if (top === 'appset' && typeof APPSET_SECS !== 'undefined') { title = 'App settings'; rows = APPSET_SECS.map(x => `<a class="sni ${sec === x[0] ? 'on' : ''}" href="#/po/masters/settings" data-sec="${x[0]}">${esc(x[1])}</a>`).join(''); }
+  if (!rows) { bar.innerHTML = ''; bar.onclick = null; document.body.classList.remove('setmode'); return; }
   document.body.classList.add('setmode');
-  const act = setActiveKey(), sec = (typeof PMT !== 'undefined' && PMT.sec) || 'sig';
-  bar.innerHTML = '<nav class="setnav"><b class="sntitle">Settings</b>' + setItems().map(it => {
-    if (it.k === 'masters') return '<div class="sngrp">Masters</div>' + mastersTabs().map(t => `<a class="sni sub ${act === t[0] ? 'on' : ''}" href="${t[3]}">${esc(t[1])}</a>`).join('');
-    return `<a class="sni ${act === it.k ? 'on' : ''}" href="${it.h}">${esc(it.t)}</a>` + (it.k === 'appset' && act === 'appset' && typeof APPSET_SECS !== 'undefined' ? APPSET_SECS.map(x => `<a class="sni sub ${sec === x[0] ? 'on' : ''}" href="#/po/masters/settings" data-sec="${x[0]}">${esc(x[1])}</a>`).join('') : '');
-  }).join('') + '</nav>';
+  bar.innerHTML = `<nav class="setnav"><b class="sntitle">${title}</b>${rows}</nav>`;
   bar.onclick = e => {
     const b = e.target.closest('[data-sec]'); if (!b) return; e.preventDefault();
     PMT.sec = b.dataset.sec; const inner = document.querySelector('#setmenu [data-sk="' + b.dataset.sec + '"]');
@@ -263,8 +277,8 @@ function setNav() {
     const ag = groups.find(g => g[0] === 'Asset and Stock'), ORD = ['summary', 'po/stock', 'po/installs', 'print', 'audit', 'po/mtos', 'po/discards'], key = h => ((h.match(/data-v="([^"]+)"/) || [])[1]) || '';
     if (ag) { const at = k => { const i = ORD.indexOf(k); return i < 0 ? 99 : i; }; ag[1] = ag[1].map((h, i) => [h, i]).sort((x, y) => at(key(x[0])) - at(key(y[0])) || x[1] - y[1]).map(x => x[0]); ag[2] = key(ag[1][0]) || ag[2]; }
   }
-  if (perm('reports', 'v') > 0 || S.mods.asset) groups.push(['Reports', [link('reports', 'Reports', false)], 'reports']);
-  if (setItems().length) groups.push(['Settings', ['<a href="#/settings/home" data-v="settings">Settings</a>'], 'settings/home']);
+  { const ri = reportItems(); if (ri.length && (perm('reports', 'v') > 0 || S.mods.asset)) groups.push(['Reports', ri.map(it => `<a href="${it.h}" data-v="rep-${it.k}">${esc(it.t)}</a>`), ri[0].h.slice(2)]); }
+  { const si = setItems(); if (si.length) groups.push(['Settings', si.map(it => `<a href="${it.h}" data-v="set-${it.k}">${esc(it.t)}</a>`), si[0].h.slice(2)]); }
   $('#hgroups').innerHTML = groups.map((g, i) => `<a class="tg" data-g="${i}" href="#/${g[2]}">${esc(g[0])}</a>`).join('');
   $('#side').innerHTML = '<div class="tn2">' + groups.map((g, i) => `<div class="tp" data-g="${i}">${g[1].join('')}</div>`).join('') + '</div>';
   if (S.mods.po) poSideCounts();
@@ -297,13 +311,13 @@ async function route() {
   if (parts[1] === 'settings' && parts[2] === 'home') { const it = setItems()[0]; if (!it) return go(landing()); return go(it.h); }
   if (parts[1] === 'roles') {
     if (!(S.mods.po && poCan('admin'))) return go(landing());
-    hi('settings'); subBar('Settings', setItems(), 'users');
+    hi('set-users'); subBar('Settings', setItems(), 'users');
     try { await viewRoles(); } catch (e) { fail(e); }
     return;
   }
   if (parts[1] === 'users') {
     if (!setItems().some(x => x.k === 'users')) return go(landing());
-    hi('settings'); subBar('Settings', setItems(), 'users');
+    hi('set-users'); subBar('Settings', setItems(), 'users');
     try { await viewUsers(); } catch (e) { fail(e); }
     return;
   }
@@ -311,8 +325,8 @@ async function route() {
     if (!S.mods.po) return go(landing());
     const sub = parts[2] || 'dash';
     if (sub === 'users') return go('#/users');
-    hi(sub === 'reports' ? 'reports' : SET_PO_KEYS.includes(sub) ? 'settings' : 'po/' + (PO_NAVKEY[sub] || sub));
-    if (sub === 'reports') subBar('Reports', reportItems(), 'proc'); else if (SET_PO_KEYS.includes(sub)) subBar('Settings', setItems(), sub === 'masters' && parts[3] === 'terms' ? 'terms' : sub === 'masters' && parts[3] === 'settings' ? 'appset' : ['vendors', 'vendor', 'companies', 'masters'].includes(sub) ? 'masters' : sub);
+    hi(sub === 'reports' ? 'rep-proc' : SET_PO_KEYS.includes(sub) ? 'set-' + setTopKey() : 'po/' + (PO_NAVKEY[sub] || sub));
+    if (SET_PO_KEYS.includes(sub)) subBar('Settings', setItems(), sub === 'masters' && parts[3] === 'terms' ? 'terms' : sub === 'masters' && parts[3] === 'settings' ? 'appset' : ['vendors', 'vendor', 'companies', 'masters'].includes(sub) ? 'masters' : sub);
     poSideCounts();
     try { await poRoute(parts.slice(2)); } catch (e) { fail(e); }
     return;
@@ -322,8 +336,8 @@ async function route() {
   if ((v === 'masters' || v === 'structure') && S.lastV !== v) TS.settings = mkTS();   // the structure tree always starts collapsed
   S.lastV = v;
   const inSet = ['settings', 'masters', 'structure', 'assets', 'properties'].includes(v) && canEdit(), poK = k => S.mods.po ? k : 'summary';
-  hi(inSet ? 'settings' : v === 'asset' ? poK('po/stock') : v === 'form' || v === 'import' ? poK('po/installs') : v === 'report' || v === 'areports' ? 'reports' : v === 'auditroom' ? 'audit' : v);
-  if (inSet) subBar('Settings', setItems(), 'masters'); else if (v === 'report') subBar('Reports', reportItems(), 'asset'); else if (v === 'areports') subBar('Reports', reportItems(), 'areports');
+  hi(inSet ? 'set-' + setTopKey() : v === 'asset' ? poK('po/stock') : v === 'form' || v === 'import' ? poK('po/installs') : v === 'report' ? 'rep-asset' : v === 'areports' ? 'rep-areports' : v === 'auditroom' ? 'audit' : v);
+  if (inSet) subBar('Settings', setItems(), 'masters');
   try {
     if (v === 'summary') await viewSummary();
     else if (v === 'assets') await viewAssets();
@@ -1050,8 +1064,9 @@ async function viewPrint(preId) {
       <div><label>Tag no. to</label><input id="tt" type="number" min="1" placeholder="e.g. 150"></div>
       <div><label>Single asset</label><select id="pa"></select></div>
     </div>
+    <div class="row"><div><label>Label size</label><select id="lsz">${[[30, 30], [40, 40], [50, 50], [60, 60], [70, 70], [100, 50], [100, 100]].map(x => `<option value="${x[0]}x${x[1]}">${x[0]} x ${x[1]} mm</option>`).join('')}<option value="custom">Custom</option></select></div><div class="lcu"><label>Width (mm)</label><input id="lw" type="number" min="20" max="190"></div><div class="lcu"><label>Height (mm)</label><input id="lh" type="number" min="20" max="190"></div></div><p id="lszn" class="mute"></p>
     <button class="btn" id="gen">Show labels</button><button class="btn sec" id="prt">Print this page of labels</button>
-    <p class="mute">Every label reads "${esc(labelTitle())}" with the QR and tag number. Labels are ${LABEL_MM} mm square, 15 per A4 sheet. ${LABELS_PER} labels (6 sheets) are shown at a time; use Next labels for the rest. In the print window choose A4, Scale 100%, Margins None, and untick Headers and footers.</p></div>
+    <p class="mute">Every label reads "${esc(labelTitle())}" with the QR and tag number. Pick the label size above; the sheet fits as many as the size allows and the choice is remembered on this device. 6 sheets are shown at a time; use Next labels for the rest. In the print window choose A4, Scale 100%, Margins None, and untick Headers and footers.</p></div>
     <div id="labels" class="labels"></div>
     <div class="noprint"><p id="pg" class="mute"></p><button class="btn sec" id="lprev">Previous labels</button><button class="btn sec" id="lnext">Next labels</button></div>`;
   const roomFilter = q => {
@@ -1084,15 +1099,15 @@ async function viewPrint(preId) {
   const showLabels = async () => {
     const box = $('#labels'); box.innerHTML = '<p class="mute">Loading...</p>';
     let rows, total;
-    const from = st.page * LABELS_PER;
+    const from = st.page * LABELS_PER();
     if (st.ids) {
       total = st.ids.length;
-      const r = await sb.from('assets').select('*').in('id', st.ids.slice(from, from + LABELS_PER)).order('tag_no');
+      const r = await sb.from('assets').select('*').in('id', st.ids.slice(from, from + LABELS_PER())).order('tag_no');
       if (r.error) return fail(r.error); rows = r.data;
     } else {
       let q = baseQ('*', { count: 'exact' });
       if ($('#pa').value) q = q.eq('id', $('#pa').value);
-      const r = await q.order('tag_no').range(from, from + LABELS_PER - 1);
+      const r = await q.order('tag_no').range(from, from + LABELS_PER() - 1);
       if (r.error) return fail(r.error); rows = r.data; total = r.count;
     }
     box.innerHTML = '';
@@ -1101,11 +1116,11 @@ async function viewPrint(preId) {
     if (!rows.length) { box.innerHTML = '<p class="mute">No assets with a project and room match.</p>'; $('#pg').textContent = skipped ? skipped + ' unassigned asset(s) skipped. Assign them first.' : ''; return; }
     let sheet = null;
     rows.forEach((a, i) => {
-      if (i % 15 === 0) { sheet = document.createElement('div'); sheet.className = 'sheet'; box.appendChild(sheet); }
+      if (i % LBL.per === 0) { sheet = document.createElement('div'); sheet.className = 'sheet'; box.appendChild(sheet); }
       const d = document.createElement('div'); d.className = 'label';
       d.innerHTML = '<span class="ttl">' + esc(labelTitle()) + '</span><div class="qr"></div><b>' + tagOf(a) + '</b><span class="ln">' + esc(a.name || a.item_type) + (a.size ? ' (' + esc(a.size) + ')' : '') + '</span><span class="ln">' + esc(propName(a.property_id)) + ' / ' + esc(roomLabel(a)) + '</span>';
       sheet.appendChild(d);
-      new QRCode(d.querySelector('.qr'), { text: qrLink(a.id), width: 113, height: 113, correctLevel: QRCode.CorrectLevel.M });
+      new QRCode(d.querySelector('.qr'), { text: qrLink(a.id), width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
     });
     $('#pg').textContent = `Labels ${from + 1}-${from + got} of ${total}` + (skipped ? ` (${skipped} unassigned skipped - assign them first)` : '');
     $('#lprev').disabled = st.page === 0; $('#lnext').disabled = from + got >= total;
@@ -1116,6 +1131,15 @@ async function viewPrint(preId) {
   $('#pi').onchange = () => { leaveIds(); fillAssets(); };
   $('#tf').onchange = $('#tt').onchange = () => { leaveIds(); fillAssets(); };
   $('#pa').onchange = () => leaveIds();
+  const syncSize = () => {
+    const key = LBL.w + 'x' + LBL.h, opt = [...$('#lsz').options].find(o => o.value === key);
+    $('#lsz').value = opt ? key : 'custom'; $('#lw').value = LBL.w; $('#lh').value = LBL.h; document.querySelectorAll('.lcu').forEach(e => { e.style.display = opt ? 'none' : ''; });
+    $('#lszn').textContent = `${LBL.w} x ${LBL.h} mm: ${LBL.cols} across x ${LBL.rows} down = ${LBL.per} labels per A4 sheet.` + (Math.min(LBL.w, LBL.h) < 30 ? ' Small labels may be hard to scan; test one first.' : '');
+  };
+  const resize = async (w, h) => { setLabelSize(w, h); syncSize(); st.page = 0; if ($('#labels').querySelector('.label')) await showLabels(); };
+  $('#lsz').onchange = () => { if ($('#lsz').value === 'custom') { document.querySelectorAll('.lcu').forEach(e => { e.style.display = ''; }); return; } const [w, h] = $('#lsz').value.split('x'); resize(w, h).catch(fail); };
+  $('#lw').onchange = $('#lh').onchange = () => resize($('#lw').value, $('#lh').value).catch(fail);
+  syncSize();
   $('#gen').onclick = () => { st.page = 0; showLabels(); };
   $('#lprev').onclick = () => { st.page--; showLabels(); }; $('#lnext').onclick = () => { st.page++; showLabels(); };
   $('#prt').onclick = async () => { if (!$('#labels').querySelector('.label')) await showLabels(); setTimeout(() => window.print(), 300); };
