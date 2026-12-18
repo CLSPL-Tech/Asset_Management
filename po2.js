@@ -278,7 +278,7 @@ function poVendorSlices(tv, total) {
   if (rest > 0.5) top.push(['Others', rest, '#B8B2A7']);
   return top;
 }
-const APPSET_SECS = [['sig', 'Signatories'], ['drive', 'Documents and Drive'], ['budget', 'Budget control'], ['vendor', 'Vendor quote form'], ['email', 'Email and app address'], ['api', 'API access']];
+const APPSET_SECS = [['sig', 'Signatories'], ['drive', 'Documents and Drive'], ['budget', 'Budget control'], ['vendor', 'Vendor quote form'], ['email', 'Email and app address'], ['api', 'API access'], ['backup', 'Backup']];
 function poSettingsMaster(box) {
   const s = PO.settings, can_ = poCan('admin');
   box.innerHTML = `<div class="setlay"><div class="setmenu" id="setmenu"></div><div class="setcards"><h2 style="margin-top:0">App settings</h2><div class="card" data-sec="sig" style="max-width:560px"><h3 style="margin-top:0">Default signatories</h3><p class="mute">Filled in on every new document. You can still change them on a draft.</p>
@@ -294,7 +294,8 @@ function poSettingsMaster(box) {
     <select id="vf1" ${can_ ? '' : 'disabled'}><option value="on" ${s.vendor_form !== 'off' ? 'selected' : ''}>On</option><option value="off" ${s.vendor_form === 'off' ? 'selected' : ''}>Off: vendor links stop working</option></select>
     ${can_ ? '<button class="btn" id="vfsave">Save</button>' : ''}</div>
     <div class="card" data-sec="email" style="max-width:760px" id="emailcard"></div>
-    <div class="card" data-sec="api" style="max-width:760px" id="apicard"></div></div></div>`;
+    <div class="card" data-sec="api" style="max-width:760px" id="apicard"></div>
+    <div class="card" data-sec="backup" style="max-width:760px" id="backupcard"></div></div></div>`;
   const SECS = APPSET_SECS;
   const showSec = k => { PMT.sec = k; if (typeof setMenuSync === 'function') setMenuSync(); box.querySelectorAll('[data-sec]').forEach(c => { c.style.display = c.dataset.sec === k ? '' : 'none'; }); $('#setmenu').innerHTML = SECS.map(x => `<button class="${x[0] === k ? 'on' : ''}" data-sk="${x[0]}">${x[1]}</button>`).join(''); };
   $('#setmenu').onclick = e => { const b = e.target.closest('[data-sk]'); if (b) showSec(b.dataset.sk); };
@@ -305,6 +306,7 @@ function poSettingsMaster(box) {
   };
   poEmailCard($('#emailcard'), can_).catch(fail);
   poApiCard($('#apicard'), can_);
+  poBackupCard($('#backupcard'), can_);
   const bcs = $('#bcsave'); if (bcs) bcs.onclick = async () => {
     const { error } = await sb.from('po_settings').upsert([{ key: 'budget_control', value: mval('bc1') }]); if (error) return fail(error);
     await poLoad(true); toast('Saved');
