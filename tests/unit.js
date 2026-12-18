@@ -1,0 +1,10 @@
+const numv = x => { const n = parseFloat(x); return isNaN(n) ? 0 : n; };
+const src = require('fs').readFileSync(''+require('path').join(__dirname,'..','src')+'/po4.js','utf8');
+const a = src.indexOf('function advPro('); const b = src.indexOf('\n}\n', a) + 3;
+eval(src.slice(a, b).replace('function advPro', 'globalThis.advPro = function'));
+const r5 = require('fs').readFileSync(''+require('path').join(__dirname,'..','src')+'/po5.js','utf8');
+const f = r5.slice(r5.indexOf('const fromRecv'), r5.indexOf('\n', r5.indexOf('const fromRecv')));
+eval(f.replace('const fromRecv', 'globalThis.fromRecv'));
+const cases = [[275000,0,291125,0,100000],[275000,94461.14,291125,100000,191125],[275000,0,291125,0,291125],[275000,275000,291125,291125,1000],[0,0,1000,0,500],[50000,0,118000,0,70800],[50000,30000,118000,70800,47200]];
+for (const c of cases) console.log(c.join(','), '->', advPro(...c));
+console.log(fromRecv({recv_qty:10,prev_qty:4,qty_ordered:10}), fromRecv({recv_qty:3,prev_qty:3,qty_ordered:10}), fromRecv({recv_qty:12,prev_qty:0,qty_ordered:10}), JSON.stringify(fromRecv({recv_qty:0,prev_qty:0,qty_ordered:10})));
