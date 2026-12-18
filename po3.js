@@ -305,7 +305,7 @@ async function poRfqs() {
         onSave: async () => { if (!mval('nri') && !mval('nrp')) throw new Error('Choose an indent or a project.'); go('#/po/rfq/' + await rpc('rfq_create', { p_project: mval('nrp') || null, p_indent: mval('nri') || null })); } });
     } });
 }
-const rfDraftRows = () => RF.items.length ? RF.items.map((it, i) => `<tr data-i="${i}"><td>${i + 1}</td><td><input data-f="item_name" value="${esc(it.item_name)}"></td><td><input data-f="description" value="${esc(it.description)}"></td><td><input data-f="unit" value="${esc(it.unit)}" style="width:64px"></td><td><input data-f="qty" type="number" min="0" step="any" value="${esc(it.qty)}" style="width:80px"></td><td><input data-f="gst" type="number" min="0" step="any" value="${esc(it.gst)}" style="width:64px"></td><td><button class="btn sec sm" data-del="${i}">&times;</button></td></tr>`).join('')
+const rfDraftRows = (L = RF.items) => L.length ? L.map((it, i) => `<tr data-i="${i}"><td>${i + 1}</td><td><input data-f="item_name" value="${esc(it.item_name)}"></td><td><input data-f="description" value="${esc(it.description)}"></td><td><input data-f="unit" value="${esc(it.unit)}" style="width:64px"></td><td><input data-f="qty" type="number" min="0" step="any" value="${esc(it.qty)}" style="width:80px"></td><td><input data-f="gst" type="number" min="0" step="any" value="${esc(it.gst)}" style="width:64px"></td><td><button class="btn sec sm" data-del="${i}">&times;</button></td></tr>`).join('')
   : '<tr><td colspan="7" class="mute">No items yet.</td></tr>';
 async function poRfq(id) {
   await poLoad();
@@ -320,6 +320,8 @@ async function poRfq(id) {
   RF.d = d; RF.items = (b.data || []).map(x => ({ ...x })); RF.vendors = (c.data || []).map(x => x.vendor_id); RF.vinfo = Object.fromEntries((c.data || []).map(x => [x.vendor_id, x])); RF.quotes = e.data || [];
   const proc = poCan('procurement', 'admin'), draft = d.status === 'draft' && proc, reload = () => poRfq(id).catch(fail);
   RF.pick = {};
+  const edOpen = d.status === 'open' && proc;
+  RF.ed = RF.items.map(i => ({ ...i }));
   const acts = [];
   if (draft) acts.push('<button class="btn sec" id="rfsave">Save</button><button class="btn" id="rfopen">Open for quotes</button>');
   if (d.status === 'open' && proc) acts.push('<button class="btn sec" id="rfq-save">Save quotes</button><button class="btn" id="rfaward">Send award for approval</button>');
@@ -357,7 +359,7 @@ async function poRfq(id) {
     const vi = (v, f) => (RF.vinfo[v] || {})[f];
     const infoRow = (label, f, type) => `<tr class="vinfo"><td colspan="2" class="num"><small>${label}</small></td>${RF.vendors.map(v => `<td>${canEnter ? `<input class="vin" data-v="${v}" data-f="${f}" type="${type || 'text'}" value="${esc(vi(v, f))}">` : `<small>${esc(f === 'quote_date' && vi(v, f) ? poDate(vi(v, f)) : vi(v, f)) || '-'}</small>`}</td>`).join('')}</tr>`;
     return `<div class="tw"><table class="cmp"><thead><tr><th>Item</th><th class="num">Qty</th>${RF.vendors.map(v => `<th class="num">${esc(vName(v))}${!picking && RF.aw.some(w => w.vendor_id === v) ? ' <span class="badge po-issued">awarded</span>' : ''}</th>`).join('')}</tr></thead><tbody>
-      ${RF.items.map(it => { const lo = low(it); return `<tr><td><b>${esc(it.item_name)}</b>${it.added_by_vendor ? ` <span class="badge">added by ${esc(vName(it.added_by_vendor))}</span>` : ''}${it.description ? `<br><small>${esc(it.description)}</small>` : ''}<br><small class="mute">${[it.item_code, it.hsn ? 'HSN ' + it.hsn : '', 'Unit ' + (it.unit || '-'), 'GST ' + numv(it.gst) + '%'].filter(Boolean).map(esc).join(' | ')}</small></td><td class="num">${esc(numv(it.qty))}</td>${RF.vendors.map(v => { const x = q(v, it.id), diffq = x && x.qty != null && numv(x.qty) !== numv(it.qty), won = !picking && awardOf(it.id) === v;
+      ${RF.items.map(it => { const lo = low(it); return `<tr><td><b>${esc(it.item_name)}</b>${it.added_by_vendor ? ` <span class="badge">added by ${esc(vName(it.added_by_vendor))}</span>` : ''}${it.changed_at ? ` <span class="badge po-submitted" title="Qty, unit or GST changed after quotes were entered. Check the rates.">changed ${esc(poDate(it.changed_at))}</span>` : ''}${it.description ? `<br><small>${esc(it.description)}</small>` : ''}<br><small class="mute">${[it.item_code, it.hsn ? 'HSN ' + it.hsn : '', 'Unit ' + (it.unit || '-'), 'GST ' + numv(it.gst) + '%'].filter(Boolean).map(esc).join(' | ')}</small></td><td class="num">${esc(numv(it.qty))}</td>${RF.vendors.map(v => { const x = q(v, it.id), diffq = x && x.qty != null && numv(x.qty) !== numv(it.qty), won = !picking && awardOf(it.id) === v;
         return `<td class="num ${x && lo !== null && eff(x) === lo && RF.vendors.length > 1 ? 'low' : ''} ${won ? 'won' : ''}">${diffq ? `<small class="qdiff">offers ${esc(numv(x.qty))}, asked ${esc(numv(it.qty))}</small>` : ''}${canEnter ? `<input class="qin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x ? esc(x.rate) : ''}" placeholder="quoted rate"><input class="nin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x && x.negotiated_rate != null ? esc(x.negotiated_rate) : ''}" placeholder="negotiated" title="Negotiated or recommended rate (leave empty if none)">` : x ? poMoney(x.rate) + (x.negotiated_rate != null ? `<br><small>negotiated <b>${poMoney(x.negotiated_rate)}</b></small>` : '') : '-'}${picking && x ? `<label class="awp"><input type="radio" name="aw_${it.id}" data-aw="${v}" data-i="${it.id}" ${RF.pick[it.id] === v ? 'checked' : ''}> Award</label>` : ''}${won ? '<br><small><b>awarded</b></small>' : ''}</td>`; }).join('')}</tr>`; }).join('')}
       <tr class="tot"><td colspan="2" class="num"><b>Total (before GST), at the negotiated rate where there is one</b></td>${RF.vendors.map(v => `<td class="num ${complete(v) && totals.length > 1 && total(v) === lowTot ? 'low' : ''}"><b>${complete(v) ? poMoney(total(v)) : '<span class="mute">incomplete</span>'}</b>${picking ? `<br><small>To award: <b data-awt="${v}">${poMoney(awardTotal(v))}</b></small>` : ''}</td>`).join('')}</tr>
       ${vqRow()}${infoRow('Quote date', 'quote_date', 'date')}${infoRow('Contact person and phone', 'contact')}${infoRow('Quote reference', 'quote_ref')}${infoRow('Payment terms', 'payment_terms')}
@@ -369,16 +371,19 @@ async function poRfq(id) {
     <div class="pdgrid"><div>
       <div class="card"><h3 style="margin-top:0">RFQ</h3><div class="kv2">
         <div><label>Project</label><div class="ro">${esc(poProjName(d.project_id))}</div></div>
-        <div><label>Due date</label>${draft ? `<input id="rfdue" type="date" value="${esc(d.due_date)}">` : `<div class="ro">${esc(d.due_date ? poDate(d.due_date) : '-')}</div>`}</div>
+        <div><label>Due date</label>${draft || edOpen ? `<input id="${edOpen ? 'edue' : 'rfdue'}" type="date" value="${esc(d.due_date)}">` : `<div class="ro">${esc(d.due_date ? poDate(d.due_date) : '-')}</div>`}</div>
         <div class="wide2"><label>Title (required)</label>${draft ? `<input id="rftitle" value="${esc(d.title)}">` : `<div class="ro">${esc(d.title) || '-'}</div>`}</div>
-        <div class="wide2"><label>Notes to vendors</label>${draft ? `<textarea id="rfnotes" rows="2">${esc(d.notes)}</textarea>` : `<div class="ro">${esc(d.notes) || '-'}</div>`}</div></div>
+        <div class="wide2"><label>Notes to vendors</label>${draft || edOpen ? `<textarea id="${edOpen ? 'enotes' : 'rfnotes'}" rows="2">${esc(d.notes)}</textarea>` : `<div class="ro">${esc(d.notes) || '-'}</div>`}</div></div>
         ${d.indent_id ? `<p class="mute">From indent <a href="#/po/indent/${d.indent_id}">open</a></p>` : ''}</div>
       <div class="card"><div class="ph"><h3 style="margin:0">Vendors invited</h3></div>
         <div id="rfven">${RF.vendors.map(v => `<span class="chip on">${esc(vName(v))}${draft ? ` <b data-rv="${v}" style="cursor:pointer">&times;</b>` : ''}${rfEmBtn(v)}</span>`).join('') || '<span class="mute">None yet.</span>'}</div>
         ${draft ? `<div class="filters" style="margin-top:8px"><input id="rfvin" list="rfvl" placeholder="Type a vendor name and press Add"><datalist id="rfvl">${PO.vendors.filter(v => v.active).map(v => `<option value="${esc(v.name)}"></option>`).join('')}</datalist><button class="btn sec sm" id="rfvadd">Add</button></div>` : ''}</div>
       ${draft ? `<div class="card"><div class="ph"><h3 style="margin:0">Items</h3><div class="pa"><button class="btn sec sm" id="rfpick">+ From item master</button><button class="btn sec sm" id="rffree">+ Free line</button></div></div>
         <div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>Unit</th><th class="num">Qty</th><th class="num">GST %</th><th></th></tr></thead><tbody id="rfit">${rfDraftRows()}</tbody></table></div></div>`
-      : `<div class="card"><h3 style="margin-top:0">Quotes and comparison</h3>${compare()}</div>`}
+      : `${edOpen ? `<div class="card"><div class="ph"><h3 style="margin:0">Change items while negotiating</h3><div class="pa"><button class="btn sec sm" id="epick">+ From item master</button><button class="btn sec sm" id="efree">+ Free line</button></div></div>
+        <p class="mute" style="margin:4px 0 8px">Change the due date, notes, quantities or lines, then save. Quotes already entered stay; a changed line is marked in the comparison so you know to re-check it. A removed line loses its quotes. Vendors see the change on their quote form straight away, and you can email them again.</p>
+        <div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>Unit</th><th class="num">Qty</th><th class="num">GST %</th><th></th></tr></thead><tbody id="eit">${rfDraftRows(RF.ed)}</tbody></table></div>
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="esave">Save changes</button><button class="btn sec" id="esavemail">Save and email vendors again</button></div></div>` : ''}<div class="card"><h3 style="margin-top:0">Quotes and comparison</h3>${compare()}</div>`}
     </div><div>${sideBoxes}</div></div>`;
   $('#rcr').onclick = () => go('#/po/rfqs');
   $('#rfven').addEventListener('click', ev => {
@@ -399,6 +404,17 @@ async function poRfq(id) {
       p_items: RF.items.map(i => ({ item_code: i.item_code || '', item_name: i.item_name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: numv(i.qty), gst: numv(i.gst) })) });
     on3('rfsave', async () => { await save(); toast('Saved'); reload(); });
     on3('rfopen', async () => { await save(); await rpc('rfq_open', { p_id: d.id }); toast('Open for quotes. Emailing the vendors...'); reload(); rfAutoMail(d.id); });
+  }
+  if (edOpen) {
+    const fresh = () => { $('#eit').innerHTML = rfDraftRows(RF.ed); };
+    $('#eit').addEventListener('input', e => { const tr = e.target.closest('tr[data-i]'); if (tr && e.target.dataset.f) RF.ed[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; });
+    $('#eit').onclick = ev => { const b = ev.target.closest('[data-del]'); if (b) { if (RF.ed.length < 2) { toast('An RFQ needs at least one item.', true); return; } RF.ed.splice(Number(b.dataset.del), 1); fresh(); } };
+    on3('efree', async () => { RF.ed.push({ item_name: '', description: '', unit: '', qty: 1, gst: 18 }); fresh(); });
+    on3('epick', async () => itemPick(i => { RF.ed.push({ item_code: i.code, item_name: i.name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: 1, gst: numv(i.gst) }); fresh(); }));
+    const esave = async () => rpc('rfq_edit_open', { p_id: d.id, p_head: { title: d.title, due_date: mval('edue'), notes: mval('enotes') },
+      p_items: RF.ed.map(i => ({ id: i.id || null, item_code: i.item_code || '', item_name: i.item_name, description: i.description || '', hsn: i.hsn || '', unit: i.unit || '', qty: numv(i.qty), gst: numv(i.gst) })) });
+    on3('esave', async () => { await esave(); toast('Saved. Vendors see the change on their quote form.'); reload(); });
+    on3('esavemail', async () => { await esave(); toast('Saved. Emailing the vendors...'); reload(); rfAutoMail(d.id); });
   }
   const gather = () => RF.vendors.map(v => ({ v, quotes: [...document.querySelectorAll(`.qin[data-v="${v}"]`)].map(x => ({ item_id: x.dataset.i, rate: numv(x.value), negotiated: (document.querySelector(`.nin[data-v="${v}"][data-i="${x.dataset.i}"]`) || {}).value || '' })),
     info: Object.fromEntries([...document.querySelectorAll(`.vin[data-v="${v}"]`)].map(x => [x.dataset.f, x.value])) }));
