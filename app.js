@@ -225,7 +225,7 @@ const mastersTabs = () => {
 };
 const mastersHref = () => { const t = mastersTabs()[0]; return t ? t[3] : '#/settings/home'; };
 const mastersStrip = (active, sub) => (active === 'items' && S.mods.po && poCan('procurement', 'admin') && S.mods.asset ? `<div class="seg segl" style="margin:0 0 10px"><a class="${sub === 'items' ? 'on' : ''}" href="#/po/masters/items">Items</a><a class="${sub === 'assets' ? 'on' : ''}" href="#/assets">Assets</a></div>` : '');
-const reportItems = () => [...(S.mods.po ? [{ k: 'proc', t: 'Procurement', h: '#/po/reports', g: 1 }] : []), ...(S.mods.asset ? [{ k: 'asset', t: 'Audit report', h: '#/report', g: 2 }, { k: 'areports', t: 'Asset alerts and reports', h: '#/areports', g: 2 }] : [])];
+const reportItems = () => (S.mods.po || S.mods.asset) ? [{ k: 'all', t: 'Reports', h: '#/reports' }] : [];   // one Reports page: pick the report inside it
 function openItem(it) { go(it.h); }
 /* Settings: one left menu for every section (same look as App settings) */
 const SET_ACT = [['flow', /^#\/po\/flow/], ['users', /^#\/(users|roles)/], ['terms', /^#\/po\/masters\/terms/], ['appset', /^#\/po\/masters\/settings/], ['structure', /^#\/structure/], ['company', /^#\/(masters\/company|po\/companies)/],
@@ -239,6 +239,7 @@ function setMenu() {
   const top = setTopKey(), act = setActiveKey(), sec = (typeof PMT !== 'undefined' && PMT.sec) || 'sig';
   let title = '', rows = '';
   if (top === 'masters') { title = 'Masters'; rows = mastersTabs().map(t => `<a class="sni ${act === t[0] ? 'on' : ''}" href="${t[3]}">${esc(t[1])}</a>`).join(''); }
+  else if (top === 'users') { title = 'Users and roles'; rows = `<a class="sni ${act === 'users' && !/^#\/roles/.test(location.hash) ? 'on' : ''}" href="#/users">Users</a>` + (S.mods.po && poCan('admin') ? `<a class="sni ${/^#\/roles/.test(location.hash) ? 'on' : ''}" href="#/roles">Roles</a>` : ''); }
   else if (top === 'appset' && typeof APPSET_SECS !== 'undefined') { title = 'App settings'; rows = APPSET_SECS.map(x => `<a class="sni ${sec === x[0] ? 'on' : ''}" href="#/po/masters/settings" data-sec="${x[0]}">${esc(x[1])}</a>`).join(''); }
   if (!rows) { bar.innerHTML = ''; bar.onclick = null; document.body.classList.remove('setmode'); return; }
   document.body.classList.add('setmode');
@@ -307,7 +308,9 @@ async function route() {
   setNav();
   $('#subbar').innerHTML = ''; document.body.classList.remove('setmode');
   const hi = k => { document.querySelectorAll('#side .tp a').forEach(b => b.classList.toggle('on', b.dataset.v === k)); syncTop(); };
-  if (parts[1] === 'reports') return go(S.mods.po ? '#/po/reports' : '#/report');
+  if (parts[1] === 'report') return go('#/reports/a_audit_project');
+  if (parts[1] === 'areports') return go('#/reports/a_' + ({ warranty: 'warranty', service: 'service', out: 'out', feed: 'feed' }[parts[2]] || 'warranty'));
+  if (parts[1] === 'reports') { hi('rep-all'); try { await viewReports(parts[2]); } catch (e) { fail(e); } return; }
   if (parts[1] === 'settings' && parts[2] === 'home') { const it = setItems()[0]; if (!it) return go(landing()); return go(it.h); }
   if (parts[1] === 'roles') {
     if (!(S.mods.po && poCan('admin'))) return go(landing());
@@ -325,6 +328,7 @@ async function route() {
     if (!S.mods.po) return go(landing());
     const sub = parts[2] || 'dash';
     if (sub === 'users') return go('#/users');
+    if (sub === 'reports') return go('#/reports/po_register');
     hi(sub === 'reports' ? 'rep-proc' : SET_PO_KEYS.includes(sub) ? 'set-' + setTopKey() : 'po/' + (PO_NAVKEY[sub] || sub));
     if (SET_PO_KEYS.includes(sub)) subBar('Settings', setItems(), sub === 'masters' && parts[3] === 'terms' ? 'terms' : sub === 'masters' && parts[3] === 'settings' ? 'appset' : ['vendors', 'vendor', 'companies', 'masters'].includes(sub) ? 'masters' : sub);
     poSideCounts();

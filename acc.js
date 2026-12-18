@@ -96,7 +96,7 @@ const accProjText = ids => !ids ? 'All projects' : ids.length === 1 ? (poProjNam
 
 /* ---------- Roles page ---------- */
 /* Users and roles are one Settings item: a switch at the top moves between the two lists */
-const usrSeg = on => (S.mods.po && poCan('admin') ? `<div class="seg segl" style="margin:0 0 10px"><a class="${on === 'users' ? 'on' : ''}" href="#/users">Users</a><a class="${on === 'roles' ? 'on' : ''}" href="#/roles">Roles</a></div>` : '');
+const usrSeg = () => '';   // Users / Roles now sit in the left menu of Settings > Users and roles
 async function viewRoles() {
   await poLoad();
   const { data: roles, error } = await sb.from('acc_roles').select('*').order('builtin', { ascending: false }).order('name'); if (error) throw error;

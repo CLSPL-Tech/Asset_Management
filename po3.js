@@ -241,27 +241,29 @@ async function poRfqPrint(id) {
   const [a, b, c, e, r] = await Promise.all([sb.from('po_rfqs').select('*').eq('id', id).maybeSingle(), sb.from('po_rfq_items').select('*').eq('rfq_id', id).order('line_no'),
     sb.from('po_rfq_vendors').select('*').eq('rfq_id', id), sb.from('po_quotes').select('*').eq('rfq_id', id), sb.from('po_requests').select('id').eq('entity', 'rfq').eq('entity_id', id)]);
   [a, b, c, e, r].forEach(x => { if (x.error) throw x.error; });
+  const awq = await sb.from('po_rfq_awards').select('*').eq('rfq_id', id), aws = awq.error ? [] : (awq.data || []);
   const d = a.data; if (!d) { view.innerHTML = '<div class="card">RFQ not found.</div>'; return; }
   const items = b.data || [], vs = c.data || [], qs = e.data || [], eff = x => x.negotiated_rate != null ? numv(x.negotiated_rate) : numv(x.rate);
   const q = (v, i) => qs.find(x => x.vendor_id === v && x.rfq_item_id === i);
-  const tot = v => items.reduce((s, it) => { const x = q(v, it.id); return s + (x ? numv(it.qty) * eff(x) : 0); }, 0);
-  const totG = v => items.reduce((s, it) => { const x = q(v, it.id); return s + (x ? numv(it.qty) * eff(x) * (1 + numv(it.gst) / 100) : 0); }, 0);
+  const qn = (it, x) => x && x.qty != null ? numv(x.qty) : numv(it.qty), won = (v, i) => aws.some(w => w.vendor_id === v && w.rfq_item_id === i);
+  const tot = v => items.reduce((s, it) => { const x = q(v, it.id); return s + (x ? qn(it, x) * eff(x) : 0); }, 0);
+  const totG = v => items.reduce((s, it) => { const x = q(v, it.id); return s + (x ? qn(it, x) * eff(x) * (1 + numv(it.gst) / 100) : 0); }, 0);
+  const wt = v => items.reduce((s, it) => { const x = q(v, it.id); return s + (x && won(v, it.id) ? qn(it, x) * eff(x) : 0); }, 0), wv = [...new Set(aws.map(w => w.vendor_id))];
   const { data: acts } = (r.data || []).length ? await sb.from('po_request_actions').select('level,user_name,action,at').in('request_id', r.data.map(x => x.id)).in('action', ['approved', 'ultimate']).order('at') : { data: [] };
   const nm = vid => { const v = poVend(vid); return v ? v.name : '?'; }, pr = poProj(d.project_id) || {};
   const sig = [['Prepared by', d.created_by_name], ['Approved by (VP / AVP)', (acts || []).filter(x => x.level === 1 || x.action === 'ultimate').map(x => x.user_name)[0] || ''], ['Approved by (Business Lead)', (acts || []).filter(x => x.level === 2).map(x => x.user_name)[0] || '']];
   view.innerHTML = `<div class="ph noprint"><h2>${esc(d.rfq_no)} ${wfBadge(d.status)}</h2><div class="pa"><button class="btn sec" id="pback">&larr; Back</button><button class="btn" id="pprint">Print / Save as PDF</button></div></div>
     <div class="podoc"><div class="ctr"><div class="big"><b>${esc(pr.company_name || 'Curated Living Solutions')}</b></div><div class="tag">COMPARATIVE STATEMENT OF QUOTATIONS</div></div>
       <p><b>RFQ</b> : ${esc(d.rfq_no)} &nbsp; <b>Project</b> : ${esc(pr.name)} &nbsp; <b>For</b> : ${esc(d.title)}</p>
-      <table class="cmp"><thead><tr><th>#</th><th>Item and details</th><th>HSN</th><th>Unit</th><th class="r">Qty</th><th class="r">GST %</th>${vs.map(v => `<th class="r">${esc(nm(v.vendor_id))}${d.awarded_vendor === v.vendor_id ? '<br>(recommended)' : ''}</th>`).join('')}</tr></thead><tbody>
-      ${items.map((it, n) => `<tr><td>${n + 1}</td><td><b>${esc(it.item_name)}</b>${it.description ? `<br>${esc(it.description)}` : ''}${it.item_code ? `<br><small>Code ${esc(it.item_code)}</small>` : ''}</td><td>${esc(it.hsn)}</td><td>${esc(it.unit)}</td><td class="r">${esc(numv(it.qty))}</td><td class="r">${esc(numv(it.gst))}</td>${vs.map(v => { const x = q(v.vendor_id, it.id); return `<td class="r">${x ? poMoney(x.rate) + (x.negotiated_rate != null ? `<br>negotiated ${poMoney(x.negotiated_rate)}` : '') : '-'}</td>`; }).join('')}</tr>`).join('')}
+      <table class="cmp"><thead><tr><th>#</th><th>Item and details</th><th>HSN</th><th>Unit</th><th class="r">Qty</th><th class="r">GST %</th>${vs.map(v => `<th class="r">${esc(nm(v.vendor_id))}${aws.some(w => w.vendor_id === v.vendor_id) || (!aws.length && d.awarded_vendor === v.vendor_id) ? '<br>(awarded)' : ''}</th>`).join('')}</tr></thead><tbody>
+      ${items.map((it, n) => `<tr><td>${n + 1}</td><td><b>${esc(it.item_name)}</b>${it.description ? `<br>${esc(it.description)}` : ''}${it.item_code ? `<br><small>Code ${esc(it.item_code)}</small>` : ''}</td><td>${esc(it.hsn)}</td><td>${esc(it.unit)}</td><td class="r">${esc(numv(it.qty))}</td><td class="r">${esc(numv(it.gst))}</td>${vs.map(v => { const x = q(v.vendor_id, it.id); return `<td class="r">${x ? poMoney(x.rate) + (x.negotiated_rate != null ? `<br>negotiated ${poMoney(x.negotiated_rate)}` : '') + (x.qty != null && numv(x.qty) !== numv(it.qty) ? `<br>qty offered ${esc(numv(x.qty))}` : '') + (won(v.vendor_id, it.id) ? '<br><b>awarded</b>' : '') : '-'}</td>`; }).join('')}</tr>`).join('')}
       <tr><td colspan="6" class="r"><b>Total (before GST)</b></td>${vs.map(v => `<td class="r"><b>${poMoney(tot(v.vendor_id))}</b></td>`).join('')}</tr>
       <tr><td colspan="6" class="r">Total including GST</td>${vs.map(v => `<td class="r">${poMoney(totG(v.vendor_id))}</td>`).join('')}</tr>
       <tr><td colspan="6" class="r">Quote date</td>${vs.map(v => `<td class="r">${v.quote_date ? poDate(v.quote_date) : ''}</td>`).join('')}</tr>
       <tr><td colspan="6" class="r">Contact</td>${vs.map(v => `<td class="r">${esc(v.contact)}</td>`).join('')}</tr>
       <tr><td colspan="6" class="r">Quote reference</td>${vs.map(v => `<td class="r">${esc(v.quote_ref)}</td>`).join('')}</tr>
       <tr><td colspan="6" class="r">Payment terms</td>${vs.map(v => `<td class="r">${esc(v.payment_terms)}</td>`).join('')}</tr></tbody></table>
-      <p><b>Recommended vendor</b> : ${d.awarded_vendor ? esc(nm(d.awarded_vendor)) : 'not yet chosen'}${d.recommend_note ? ` &nbsp; <b>Note</b> : ${esc(d.recommend_note)}` : ''}</p>
-      ${d.exception_reason ? `<p><b>Fewer than 3 quotes, reason</b> : ${esc(d.exception_reason)}</p>` : ''}
+      <p><b>Awarded to</b> : ${wv.length ? wv.map(v => `${esc(nm(v))} (${poMoney(wt(v))} before GST)`).join(', ') : d.awarded_vendor ? esc(nm(d.awarded_vendor)) : 'not yet chosen'}${d.recommend_note ? ` &nbsp; <b>Note</b> : ${esc(d.recommend_note)}` : ''}</p>
       <table class="sig"><tr>${sig.map(s => `<td>${s[0]}<br><br>${esc(s[1])}</td>`).join('')}</tr></table>
       <p class="mute">Printed ${esc(fmtWhen(new Date().toISOString()))}. Status: ${esc(WFSTAT[d.status] || d.status)}.</p></div>`;
   $('#pback').onclick = () => go('#/po/rfq/' + id);
@@ -312,25 +314,41 @@ async function poRfq(id) {
   [a, b, c, e].forEach(r => { if (r.error) throw r.error; });
   const vqr = await sb.from('po_vendor_quotes').select('*').eq('rfq_id', id).order('version');
   RF.vq = vqr.error ? [] : (vqr.data || []);
+  const awr = await sb.from('po_rfq_awards').select('*').eq('rfq_id', id); RF.aw = awr.error ? [] : (awr.data || []);
+  const dcr = await sb.from('po_documents').select('id,doc_no,vendor_id,status,doc_type').eq('rfq_id', id); RF.docs = dcr.error ? [] : (dcr.data || []);
   const d = a.data; if (!d) { view.innerHTML = '<div class="card">RFQ not found.</div>'; return; }
   RF.d = d; RF.items = (b.data || []).map(x => ({ ...x })); RF.vendors = (c.data || []).map(x => x.vendor_id); RF.vinfo = Object.fromEntries((c.data || []).map(x => [x.vendor_id, x])); RF.quotes = e.data || [];
   const proc = poCan('procurement', 'admin'), draft = d.status === 'draft' && proc, reload = () => poRfq(id).catch(fail);
+  RF.pick = {};
   const acts = [];
   if (draft) acts.push('<button class="btn sec" id="rfsave">Save</button><button class="btn" id="rfopen">Open for quotes</button>');
-  if (d.status === 'open' && proc) acts.push('<button class="btn" id="rfq-save">Save quotes</button>');
+  if (d.status === 'open' && proc) acts.push('<button class="btn sec" id="rfq-save">Save quotes</button><button class="btn" id="rfaward">Send award for approval</button>');
   if (d.status === 'open' && proc && rfFormOn()) acts.push(`<button class="btn sec" id="rfvqx">${d.vq_closed ? 'Reopen vendor form' : 'Close vendor form'}</button>`);
   if (['draft', 'open'].includes(d.status) && proc) acts.push('<button class="btn sec" id="rfcan">Cancel RFQ</button>');
-  if (d.status === 'awarded' && proc) acts.push('<button class="btn" id="rfpo">Create PO / WO</button>');
   if (d.status !== 'draft') acts.push('<button class="btn sec" id="rfprint">Comparison chart (print)</button>');
   const steps = [['draft', 'Draft'], ['open', 'Quotes'], ['submitted', 'Award approval'], ['awarded', 'Awarded'], ['ordered', 'Ordered']];
   const vName = vid => { const v = poVend(vid); return v ? v.name : '?'; };
   const q = (vid, iid) => RF.quotes.find(x => x.vendor_id === vid && x.rfq_item_id === iid);
   const eff = x => x.negotiated_rate != null ? numv(x.negotiated_rate) : numv(x.rate);
-  const total = vid => RF.items.reduce((s, it) => { const x = q(vid, it.id); return s + (x ? numv(it.qty) * eff(x) : 0); }, 0);
-  const complete = vid => RF.items.every(it => q(vid, it.id));
+  const qtyOf = (it, x) => x && x.qty != null ? numv(x.qty) : numv(it.qty);
+  const asked = RF.items.filter(it => !it.added_by_vendor);
+  const total = vid => RF.items.reduce((s, it) => { const x = q(vid, it.id); return s + (x ? qtyOf(it, x) * eff(x) : 0); }, 0);
+  const complete = vid => asked.every(it => q(vid, it.id));
+  const awardOf = iid => (RF.aw.find(w => w.rfq_item_id === iid) || {}).vendor_id || '';
+  const lowVendor = it => { let b = null, br = null; RF.vendors.forEach(v => { const x = q(v, it.id); if (x && (br === null || eff(x) < br)) { br = eff(x); b = v; } }); return b; };
+  const awardTotal = vid => RF.items.reduce((s, it) => { const x = q(vid, it.id); return s + (x && RF.pick[it.id] === vid ? qtyOf(it, x) * eff(x) : 0); }, 0);
+  const picking = d.status === 'open' && proc;
+  if (picking) RF.items.forEach(it => { RF.pick[it.id] = awardOf(it.id) || (it.added_by_vendor ? '' : lowVendor(it) || ''); });
   const vqLast = v => RF.vq.filter(x => x.vendor_id === v).slice(-1)[0];
   const vqRow = () => !(RF.vq.length || (d.status === 'open' && rfFormOn())) ? '' : `<tr class="vinfo"><td colspan="2" class="num"><small>Online quote from vendor</small></td>${RF.vendors.map(v => { const x = vqLast(v);
     return `<td>${x ? `<small>Version ${x.version}, ${esc(fmtWhen(x.submitted_at))} ${x.accepted_at ? '(taken in)' : '<b>new</b>'}</small><br><button class="btn sec sm" data-vq="${v}">${x.accepted_at || d.status !== 'open' ? 'View' : 'Review'}</button>` : '<small class="mute">-</small>'}</td>`; }).join('')}</tr>`;
+  const awardBox = () => {
+    if (!RF.aw.length || picking) return '';
+    const vids = [...new Set(RF.aw.map(w => w.vendor_id))];
+    return `<div class="card" style="margin:10px 0"><h3 style="margin-top:0">Award by vendor</h3><table><thead><tr><th>Vendor</th><th>Items</th><th class="num">Amount before GST</th><th></th></tr></thead><tbody>${vids.map(v => {
+      const its = RF.items.filter(it => awardOf(it.id) === v), amt = its.reduce((t, it) => t + qtyOf(it, q(v, it.id)) * eff(q(v, it.id) || {}), 0), dc = RF.docs.find(z => z.vendor_id === v && z.status !== 'void');
+      return `<tr><td><b>${esc(vName(v))}</b></td><td>${its.map(it => esc(it.item_name)).join(', ')}</td><td class="num">${poMoney(amt)}</td><td>${dc ? `<a href="#/po/doc/${dc.id}">${esc(dc.doc_no || dc.doc_type)}</a>` : d.status === 'awarded' && proc ? `<button class="btn sm" data-po="${v}">Create PO / WO</button>` : '<span class="mute">after approval</span>'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  };
   const compare = () => {
     if (!RF.vendors.length || !RF.items.length) return '<p class="mute">Add items and invite vendors first.</p>';
     const canEnter = d.status === 'open' && proc;
@@ -338,14 +356,14 @@ async function poRfq(id) {
     const totals = RF.vendors.filter(complete).map(total), lowTot = totals.length ? Math.min(...totals) : null;
     const vi = (v, f) => (RF.vinfo[v] || {})[f];
     const infoRow = (label, f, type) => `<tr class="vinfo"><td colspan="2" class="num"><small>${label}</small></td>${RF.vendors.map(v => `<td>${canEnter ? `<input class="vin" data-v="${v}" data-f="${f}" type="${type || 'text'}" value="${esc(vi(v, f))}">` : `<small>${esc(f === 'quote_date' && vi(v, f) ? poDate(vi(v, f)) : vi(v, f)) || '-'}</small>`}</td>`).join('')}</tr>`;
-    return `<div class="tw"><table class="cmp"><thead><tr><th>Item</th><th class="num">Qty</th>${RF.vendors.map(v => `<th class="num">${esc(vName(v))}${d.awarded_vendor === v ? ' <span class="badge po-issued">recommended</span>' : ''}</th>`).join('')}</tr></thead><tbody>
-      ${RF.items.map(it => { const lo = low(it); return `<tr><td><b>${esc(it.item_name)}</b>${it.description ? `<br><small>${esc(it.description)}</small>` : ''}<br><small class="mute">${[it.item_code, it.hsn ? 'HSN ' + it.hsn : '', 'Unit ' + (it.unit || '-'), 'GST ' + numv(it.gst) + '%'].filter(Boolean).map(esc).join(' | ')}</small></td><td class="num">${esc(numv(it.qty))}</td>${RF.vendors.map(v => { const x = q(v, it.id);
-        return `<td class="num ${x && lo !== null && eff(x) === lo && RF.vendors.length > 1 ? 'low' : ''}">${canEnter ? `<input class="qin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x ? esc(x.rate) : ''}" placeholder="quoted rate"><input class="nin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x && x.negotiated_rate != null ? esc(x.negotiated_rate) : ''}" placeholder="negotiated" title="Negotiated or recommended rate (leave empty if none)">` : x ? poMoney(x.rate) + (x.negotiated_rate != null ? `<br><small>negotiated <b>${poMoney(x.negotiated_rate)}</b></small>` : '') : '-'}</td>`; }).join('')}</tr>`; }).join('')}
-      <tr class="tot"><td colspan="2" class="num"><b>Total (before GST), at the negotiated rate where there is one</b></td>${RF.vendors.map(v => `<td class="num ${complete(v) && totals.length > 1 && total(v) === lowTot ? 'low' : ''}"><b>${complete(v) ? poMoney(total(v)) : '<span class="mute">incomplete</span>'}</b>${d.status === 'open' && proc && complete(v) ? `<br><button class="btn sm" data-award="${v}">Recommend this vendor</button>` : ''}</td>`).join('')}</tr>
+    return `<div class="tw"><table class="cmp"><thead><tr><th>Item</th><th class="num">Qty</th>${RF.vendors.map(v => `<th class="num">${esc(vName(v))}${!picking && RF.aw.some(w => w.vendor_id === v) ? ' <span class="badge po-issued">awarded</span>' : ''}</th>`).join('')}</tr></thead><tbody>
+      ${RF.items.map(it => { const lo = low(it); return `<tr><td><b>${esc(it.item_name)}</b>${it.added_by_vendor ? ` <span class="badge">added by ${esc(vName(it.added_by_vendor))}</span>` : ''}${it.description ? `<br><small>${esc(it.description)}</small>` : ''}<br><small class="mute">${[it.item_code, it.hsn ? 'HSN ' + it.hsn : '', 'Unit ' + (it.unit || '-'), 'GST ' + numv(it.gst) + '%'].filter(Boolean).map(esc).join(' | ')}</small></td><td class="num">${esc(numv(it.qty))}</td>${RF.vendors.map(v => { const x = q(v, it.id), diffq = x && x.qty != null && numv(x.qty) !== numv(it.qty), won = !picking && awardOf(it.id) === v;
+        return `<td class="num ${x && lo !== null && eff(x) === lo && RF.vendors.length > 1 ? 'low' : ''} ${won ? 'won' : ''}">${diffq ? `<small class="qdiff">offers ${esc(numv(x.qty))}, asked ${esc(numv(it.qty))}</small>` : ''}${canEnter ? `<input class="qin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x ? esc(x.rate) : ''}" placeholder="quoted rate"><input class="nin" data-v="${v}" data-i="${it.id}" type="number" min="0" step="any" value="${x && x.negotiated_rate != null ? esc(x.negotiated_rate) : ''}" placeholder="negotiated" title="Negotiated or recommended rate (leave empty if none)">` : x ? poMoney(x.rate) + (x.negotiated_rate != null ? `<br><small>negotiated <b>${poMoney(x.negotiated_rate)}</b></small>` : '') : '-'}${picking && x ? `<label class="awp"><input type="radio" name="aw_${it.id}" data-aw="${v}" data-i="${it.id}" ${RF.pick[it.id] === v ? 'checked' : ''}> Award</label>` : ''}${won ? '<br><small><b>awarded</b></small>' : ''}</td>`; }).join('')}</tr>`; }).join('')}
+      <tr class="tot"><td colspan="2" class="num"><b>Total (before GST), at the negotiated rate where there is one</b></td>${RF.vendors.map(v => `<td class="num ${complete(v) && totals.length > 1 && total(v) === lowTot ? 'low' : ''}"><b>${complete(v) ? poMoney(total(v)) : '<span class="mute">incomplete</span>'}</b>${picking ? `<br><small>To award: <b data-awt="${v}">${poMoney(awardTotal(v))}</b></small>` : ''}</td>`).join('')}</tr>
       ${vqRow()}${infoRow('Quote date', 'quote_date', 'date')}${infoRow('Contact person and phone', 'contact')}${infoRow('Quote reference', 'quote_ref')}${infoRow('Payment terms', 'payment_terms')}
       </tbody></table></div>
-      <p class="mute">The lowest effective rate in each row and the lowest complete total are shaded. Enter the quoted rate, and the negotiated rate if it changed. At least 3 vendors should quote every item; with fewer you must give a reason. The recommended vendor needs a quote date.</p>
-      ${d.exception_reason ? `<p class="flagnote"><b>Fewer than 3 quotes:</b> ${esc(d.exception_reason)}</p>` : ''}${d.recommend_note ? `<p class="mute"><b>Recommendation note:</b> ${esc(d.recommend_note)}</p>` : ''}`;
+      <p class="mute">The lowest effective rate in each row and the lowest complete total are shaded. Enter the quoted rate, and the negotiated rate if it changed.${picking ? ' Under each rate, choose which vendor gets that item. The lowest rate is chosen for you to start with; items a vendor added themselves are not chosen until you choose them. Any number of vendors may quote, and each awarded vendor needs a quote date.' : ''}</p>
+      ${awardBox()}${d.recommend_note ? `<p class="mute"><b>Recommendation note:</b> ${esc(d.recommend_note)}</p>` : ''}`;
   };
   view.innerHTML = `<p class="crumbs"><a id="rcr">RFQs</a> / ${esc(d.rfq_no)}</p>${pageHead(`${esc(d.rfq_no)} ${wfBadge(d.status)}`, acts.join(''))}${d.status === 'cancelled' ? '<p class="err">Cancelled.</p>' : wfStepper(steps, d.status)}
     <div class="pdgrid"><div>
@@ -390,24 +408,34 @@ async function poRfq(id) {
   view.querySelectorAll('[data-vq]').forEach(b => { b.onclick = () => {
     const x = vqLast(b.dataset.vq); if (!x) return; const can = d.status === 'open' && proc && !x.accepted_at;
     const prior = RF.vq.some(z => z.vendor_id === b.dataset.vq && z.version < x.version && z.accepted_at);
-    const lines = x.lines || [], tot = lines.reduce((t, l) => { const it = RF.items.find(i => i.id === l.item_id); return t + (it ? numv(it.qty) * numv(l.rate) : 0); }, 0);
+    const lines = x.lines || [], exs = x.extras || [], tot = lines.reduce((t, l) => { const it = RF.items.find(i => i.id === l.item_id); return t + (it ? (l.qty != null ? numv(l.qty) : numv(it.qty)) * numv(l.rate) : 0); }, 0) + exs.reduce((t, z) => t + numv(z.qty) * numv(z.rate), 0);
     modal({ title: vName(b.dataset.vq) + ' - online quote, version ' + x.version, wide: true, save: 'Use these rates', onSave: can ? async () => { await rpc('rfq_vq_accept', { p_rfq: d.id, p_vendor: b.dataset.vq }); toast('Rates taken into the comparison'); } : null, after: reload,
       body: `<p class="mute">Sent ${esc(fmtWhen(x.submitted_at))}${x.accepted_at ? '. Already taken into the comparison.' : '.'}${can ? (prior ? ' This is a revised quote. Using it puts these rates in as the negotiated rates and keeps the quoted rates already taken in.' : ' Using these rates replaces the rates now entered for this vendor, and clears any negotiated rate.') : ''}</p>
-        <div class="tw"><table><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Days</th><th>Note</th></tr></thead><tbody>${RF.items.map(it => { const l = lines.find(z => z.item_id === it.id); return `<tr><td>${esc(it.item_name)}</td><td class="num">${esc(numv(it.qty))}</td><td class="num">${l ? poMoney(l.rate) : '-'}</td><td class="num">${l && l.lead_days != null ? esc(l.lead_days) : ''}</td><td>${l ? esc(l.note) : ''}</td></tr>`; }).join('')}
-        <tr><td colspan="2" class="num"><b>Total before GST</b></td><td class="num"><b>${poMoney(tot)}</b></td><td colspan="2"></td></tr></tbody></table></div>
+        <div class="tw"><table><thead><tr><th>Item</th><th class="num">Qty asked</th><th class="num">Qty offered</th><th class="num">Rate</th><th class="num">Days</th><th>Note</th></tr></thead><tbody>${RF.items.filter(it => !it.added_by_vendor).map(it => { const l = lines.find(z => z.item_id === it.id); return `<tr><td>${esc(it.item_name)}</td><td class="num">${esc(numv(it.qty))}</td><td class="num">${l && l.qty != null && numv(l.qty) !== numv(it.qty) ? `<b>${esc(numv(l.qty))}</b>` : l ? esc(numv(it.qty)) : ''}</td><td class="num">${l ? poMoney(l.rate) : '-'}</td><td class="num">${l && l.lead_days != null ? esc(l.lead_days) : ''}</td><td>${l ? esc(l.note) : ''}</td></tr>`; }).join('')}
+        ${exs.map(z => `<tr><td>${esc(z.item_name)} <span class="badge">added by vendor</span>${z.description ? `<br><small>${esc(z.description)}</small>` : ''}</td><td class="num">-</td><td class="num">${esc(numv(z.qty))} ${esc(z.unit)}</td><td class="num">${poMoney(z.rate)}</td><td></td><td>${esc(z.note)}</td></tr>`).join('')}
+        <tr><td colspan="3" class="num"><b>Total before GST</b></td><td class="num"><b>${poMoney(tot)}</b></td><td colspan="2"></td></tr></tbody></table></div>
+        ${x.file_name ? `<p>Attached file: <a href="#" id="vqfile">${esc(x.file_name)}</a></p>` : ''}
         <p class="mute">${[x.quote_date ? 'Quote date ' + poDate(x.quote_date) : '', x.contact ? 'Contact ' + x.contact : '', x.quote_ref ? 'Ref ' + x.quote_ref : '', x.payment_terms ? 'Payment ' + x.payment_terms : '', x.validity_days != null ? 'Valid ' + x.validity_days + ' days' : '', x.remarks ? 'Remarks: ' + x.remarks : ''].filter(Boolean).map(esc).join(' | ')}</p>` });
+    const fl = document.getElementById('vqfile'); if (fl) fl.onclick = async ev => { ev.preventDefault(); try { const { data, error } = await sb.storage.from('vendor-quotes').createSignedUrl(x.file_path, 300); if (error) throw error; window.open(data.signedUrl, '_blank'); } catch (er) { fail(er); } };
   }; });
   on3('rfprint', async () => go('#/po/rfqprint/' + d.id));
-  view.querySelectorAll('[data-award]').forEach(b => { b.onclick = async () => { try {
+  view.addEventListener('change', ev => { const r = ev.target.closest('[data-aw]'); if (!r) return; RF.pick[r.dataset.i] = r.dataset.aw;
+    RF.vendors.forEach(v => { const t = view.querySelector(`[data-awt="${v}"]`); if (t) t.textContent = poMoney(awardTotal(v)); }); });
+  on3('rfaward', async () => {
     await saveAll();
     const { data: fresh, error: e1 } = await sb.from('po_quotes').select('vendor_id,rfq_item_id').eq('rfq_id', d.id); if (e1) throw e1;
-    const full = RF.vendors.filter(v => RF.items.every(it => fresh.some(x => x.vendor_id === v && x.rfq_item_id === it.id))).length;
-    modal({ title: 'Recommend ' + vName(b.dataset.award), save: 'Send for approval', body: `${full < 3 ? `<p class="err">Only ${full} vendor(s) quoted every item. At least 3 are expected.</p><label>Reason for going ahead (required)</label><textarea id="awr" rows="2"></textarea>` : ''}<label>Recommendation note (optional)</label><textarea id="awn" rows="2" placeholder="Why this vendor"></textarea><p class="mute">It goes for approval (set in Approval settings, step Quotation award).</p>`,
-      onSave: async () => { const r = await rpc('rfq_award', { p_id: d.id, p_vendor: b.dataset.award, p_reason: full < 3 ? mval('awr') : null, p_note: mval('awn') || null }); toast(submitMsg(r)); reload(); } });
-  } catch (er) { fail(er); } }; });
+    const awards = RF.items.filter(it => RF.pick[it.id]).map(it => ({ item_id: it.id, vendor_id: RF.pick[it.id] }));
+    if (!awards.length) throw new Error('Choose a vendor for at least one item.');
+    const bad = awards.find(a => !fresh.some(x => x.vendor_id === a.vendor_id && x.rfq_item_id === a.item_id)); if (bad) throw new Error('A chosen vendor has not quoted one of the items. Enter the rate first.');
+    const left = RF.items.filter(it => !RF.pick[it.id] && !it.added_by_vendor).length, vids = [...new Set(awards.map(a => a.vendor_id))];
+    modal({ title: 'Send the award for approval', save: 'Send for approval', body: `<p>${awards.length} item(s) to ${vids.length} vendor(s): <b>${vids.map(v => esc(vName(v))).join(', ')}</b>. Total before GST <b>${poMoney(vids.reduce((t, v) => t + awardTotal(v), 0))}</b>.</p>${left ? `<p class="flagnote">${left} item(s) are not awarded to anyone and will not be ordered from this RFQ.</p>` : ''}<label>Note for the approver (optional)</label><textarea id="awn" rows="2" placeholder="Why these vendors"></textarea><p class="mute">It goes for approval (set in Approval settings, step Quotation award). If no approver is set, it is approved at once.</p>`,
+      onSave: async () => { const r = await rpc('rfq_award_items', { p_id: d.id, p_awards: awards, p_note: mval('awn') || null }); toast(submitMsg(r)); reload(); } });
+  });
   on3('rfcan', async () => { if (!(await confirmBox('Cancel this RFQ?', 'Cancel RFQ'))) return; await rpc('rfq_cancel', { p_id: d.id }); reload(); });
-  on3('rfpo', async () => modal({ title: 'Create the order', body: '<label>Type</label><select id="rpt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select><p class="mute">A draft is created for the awarded vendor with the quoted rates.</p>', save: 'Create draft',
-    onSave: async () => { go('#/po/doc/' + await rpc('rfq_create_po', { p_id: d.id, p_type: mval('rpt') })); } }));
+  view.querySelectorAll('[data-po]').forEach(b => { b.onclick = () => modal({ title: 'Create the order for ' + vName(b.dataset.po), body: '<label>Type</label><select id="rpt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select><p class="mute">A draft is created with the items awarded to this vendor, at the quoted rates and quantities.</p>', save: 'Create draft',
+    onSave: async () => { go('#/po/doc/' + await rpc('rfq_create_po', { p_id: d.id, p_type: mval('rpt'), p_vendor: b.dataset.po })); } }); });
+  if (d.status === 'awarded' && proc && !RF.aw.length) { const bx = document.createElement('div'); bx.className = 'card'; bx.innerHTML = '<button class="btn" id="rfpo">Create PO / WO</button> <span class="mute">for the awarded vendor</span>'; view.querySelector('.pdgrid > div').appendChild(bx);
+    on3('rfpo', async () => modal({ title: 'Create the order', body: '<label>Type</label><select id="rpt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select>', save: 'Create draft', onSave: async () => { go('#/po/doc/' + await rpc('rfq_create_po', { p_id: d.id, p_type: mval('rpt') })); } })); }
   flowRender('rfq', d.id, reload).catch(() => { }); evRender('rfq', d.id);
 }
 

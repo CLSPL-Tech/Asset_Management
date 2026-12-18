@@ -20,7 +20,7 @@
   input, textarea { width:100%; font:inherit; padding:8px 9px; border:1px solid #cfc3b0; border-radius:7px; background:#fff; color:var(--ink); }
   input:focus, textarea:focus { outline:2px solid var(--acc); outline-offset:0; border-color:var(--acc); }
   .tw { overflow-x:auto; }
-  table { border-collapse:collapse; width:100%; min-width:720px; }
+  table { border-collapse:collapse; width:100%; min-width:820px; }
   th, td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:left; vertical-align:top; font-size:14px; }
   th { font-size:12px; color:var(--mute); text-transform:uppercase; letter-spacing:.04em; white-space:nowrap; }
   td.n, th.n { text-align:right; white-space:nowrap; }
@@ -33,6 +33,9 @@
   .ok { background:#eaf5ec; color:#1f5e2c; border:1px solid #bfe0c5; padding:12px 14px; border-radius:8px; margin:12px 0; }
   .center { text-align:center; padding:40px 10px; }
   small { color:var(--mute); }
+  .qty { width:90px; text-align:right; } .xn { min-width:170px; } .xs { width:80px; }
+  .lnk { background:none; color:var(--acc); padding:4px 6px; font-weight:500; text-decoration:underline; }
+  .sec { background:#fff; color:var(--acc); border:1px solid var(--acc); padding:8px 14px; }
 </style>
 </head>
 <body>
@@ -60,7 +63,7 @@
     var rows = D.items.map(function (it, i) {
       var l = lines[it.id] || {};
       return '<tr data-id="' + esc(it.id) + '"><td>' + (i + 1) + '</td><td><b>' + esc(it.item_name) + '</b>' + (it.description ? '<br><small>' + esc(it.description) + '</small>' : '') + (it.hsn ? '<br><small>HSN ' + esc(it.hsn) + '</small>' : '') + '</td>' +
-        '<td>' + esc(it.unit) + '</td><td class="n">' + esc(num(it.qty)) + '</td><td class="n">' + esc(num(it.gst)) + '</td>' +
+        '<td>' + esc(it.unit) + '</td><td class="n">' + esc(num(it.qty)) + '</td><td><input class="qty" type="number" min="0" step="any" inputmode="decimal" data-f="qty" value="' + esc(l.qty != null ? l.qty : num(it.qty)) + '" aria-label="Quantity you can supply for ' + esc(it.item_name) + '"></td><td class="n">' + esc(num(it.gst)) + '</td>' +
         '<td><input class="rate" type="number" min="0" step="any" inputmode="decimal" data-f="rate" value="' + esc(l.rate != null ? l.rate : '') + '" aria-label="Rate for ' + esc(it.item_name) + '"></td>' +
         '<td class="n amt">0.00</td>' +
         '<td><input class="days" type="number" min="0" step="1" inputmode="numeric" data-f="lead_days" value="' + esc(l.lead_days != null ? l.lead_days : '') + '" aria-label="Delivery days"></td>' +
@@ -79,23 +82,44 @@
         '<div><label>Payment terms</label><input id="qp" maxlength="300" value="' + esc((last && last.payment_terms) || '') + '"></div>' +
         '<div><label>Rates valid for (days)</label><input id="qv" type="number" min="0" max="3650" step="1" value="' + esc((last && last.validity_days) != null ? last.validity_days : '') + '"></div>' +
       '</div></div>' +
-      '<div class="card"><p class="mute" style="margin-top:0">Enter your rate per unit, <b>before GST</b>, for each item you can supply. Leave an item blank if you cannot quote it.</p><div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Unit</th><th class="n">Qty</th><th class="n">GST %</th><th>Your rate</th><th class="n">Amount</th><th>Delivery (days)</th><th>Note</th></tr></thead><tbody id="rows">' + rows + '</tbody>' +
-        '<tfoot><tr class="tot"><td colspan="6" class="n">Total before GST</td><td class="n" id="t1">0.00</td><td colspan="2"></td></tr><tr class="tot"><td colspan="6" class="n">Total including GST</td><td class="n" id="t2">0.00</td><td colspan="2"></td></tr></tfoot></table></div></div>' +
+      '<div class="card"><p class="mute" style="margin-top:0">Enter your rate per unit, <b>before GST</b>, for each item you can supply. Leave an item blank if you cannot quote it. Change <b>Your qty</b> if you can supply a different quantity.</p><div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Unit</th><th class="n">Qty asked</th><th>Your qty</th><th class="n">GST %</th><th>Your rate</th><th class="n">Amount</th><th>Delivery (days)</th><th>Note</th></tr></thead><tbody id="rows">' + rows + '</tbody>' +
+        '<tfoot><tr class="tot"><td colspan="7" class="n">Total before GST</td><td class="n" id="t1">0.00</td><td colspan="2"></td></tr><tr class="tot"><td colspan="7" class="n">Total including GST</td><td class="n" id="t2">0.00</td><td colspan="2"></td></tr></tfoot></table></div></div>' +
+      '<div class="card"><b>Anything else you want to quote?</b><p class="mute" style="margin:2px 0 8px">Add items we did not list, such as transport or an alternative product. These are shown to us as additional items from you.</p><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate</th><th>GST %</th><th>Note</th><th></th></tr></thead><tbody id="xrows"></tbody></table></div><button class="sec" id="xadd" type="button">Add a line</button></div>' +
+      '<div class="card"><b>Attach your quotation (optional)</b><p class="mute" style="margin:2px 0 8px">PDF or Word file, up to 5 MB.' + (last && last.file_name ? ' Last attached: <b>' + esc(last.file_name) + '</b>. Choosing a new file replaces it; leave empty to keep none.' : '') + '</p><input id="qf" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></div>' +
       '<div class="card"><label>Remarks (optional)</label><textarea id="qm" rows="3" maxlength="1000">' + esc((last && last.remarks) || '') + '</textarea></div>' +
       '<div id="msg"></div><button id="send">' + (last ? 'Send updated quotation' : 'Send quotation') + '</button>';
     document.getElementById('rows').addEventListener('input', totals);
+    var xr = document.getElementById('xrows');
+    xr.addEventListener('input', totals);
+    xr.addEventListener('click', function (e) { var b = e.target.closest('[data-del]'); if (b) { b.closest('tr').remove(); totals(); } });
+    document.getElementById('xadd').addEventListener('click', function () { addX({}); });
+    ((last && last.extras) || []).forEach(addX);
     document.getElementById('send').addEventListener('click', send);
     totals();
     if (justSent) window.scrollTo(0, 0);
+  }
+
+  function addX(x) {
+    var tr = document.createElement('tr');
+    tr.innerHTML = '<td><input class="xn" data-x="item_name" maxlength="200" value="' + esc(x.item_name || '') + '" aria-label="Item name"></td><td><input class="xs" data-x="unit" maxlength="30" value="' + esc(x.unit || '') + '" aria-label="Unit"></td>' +
+      '<td><input class="qty" type="number" min="0" step="any" data-x="qty" value="' + esc(x.qty != null ? x.qty : '') + '" aria-label="Quantity"></td><td><input class="rate" type="number" min="0" step="any" data-x="rate" value="' + esc(x.rate != null ? x.rate : '') + '" aria-label="Rate before GST"></td>' +
+      '<td><input class="xs" type="number" min="0" max="100" step="any" data-x="gst" value="' + esc(x.gst != null ? x.gst : 18) + '" aria-label="GST percent"></td><td><input class="note" data-x="note" maxlength="300" value="' + esc(x.note || '') + '" aria-label="Note"></td><td><button class="lnk" type="button" data-del="1">Remove</button></td>';
+    document.getElementById('xrows').appendChild(tr);
+  }
+  function extras() {
+    return [].map.call(document.querySelectorAll('#xrows tr'), function (tr) {
+      var o = {}; [].forEach.call(tr.querySelectorAll('[data-x]'), function (i) { o[i.getAttribute('data-x')] = i.value.trim(); }); return o;
+    }).filter(function (o) { return o.item_name || o.rate || o.qty; });
   }
 
   function totals() {
     var t1 = 0, t2 = 0;
     D.items.forEach(function (it) {
       var tr = document.querySelector('tr[data-id="' + it.id + '"]'); if (!tr) return;
-      var r = num(tr.querySelector('[data-f=rate]').value), a = num(it.qty) * r;
+      var r = num(tr.querySelector('[data-f=rate]').value), qv = tr.querySelector('[data-f=qty]').value.trim(), a = (qv === '' ? num(it.qty) : num(qv)) * r;
       tr.querySelector('.amt').textContent = money(a); t1 += a; t2 += a * (1 + num(it.gst) / 100);
     });
+    extras().forEach(function (x) { var a = num(x.qty) * num(x.rate); t1 += a; t2 += a * (1 + (x.gst === '' ? 18 : num(x.gst)) / 100); });
     document.getElementById('t1').textContent = money(t1); document.getElementById('t2').textContent = money(t2);
   }
 
@@ -103,16 +127,32 @@
     var btn = document.getElementById('send'), msg = document.getElementById('msg'), lines = [], bad = '';
     D.items.forEach(function (it) {
       var tr = document.querySelector('tr[data-id="' + it.id + '"]'), r = tr.querySelector('[data-f=rate]').value.trim();
-      if (r !== '') { if (!(num(r) > 0)) bad = 'Rates must be more than 0.'; lines.push({ item_id: it.id, rate: r, lead_days: tr.querySelector('[data-f=lead_days]').value.trim(), note: tr.querySelector('[data-f=note]').value.trim() }); }
+      if (r !== '') { if (!(num(r) > 0)) bad = 'Rates must be more than 0.'; var qv = tr.querySelector('[data-f=qty]').value.trim(); if (qv !== '' && !(num(qv) > 0)) bad = 'Quantities must be more than 0.'; lines.push({ item_id: it.id, rate: r, qty: qv, lead_days: tr.querySelector('[data-f=lead_days]').value.trim(), note: tr.querySelector('[data-f=note]').value.trim() }); }
     });
     msg.innerHTML = '';
     if (bad) { msg.innerHTML = '<div class="err">' + esc(bad) + '</div>'; return; }
-    if (!lines.length) { msg.innerHTML = '<div class="err">Enter a rate for at least one item.</div>'; return; }
+    var ex = extras(); ex.forEach(function (x) { if (!x.item_name) bad = 'Give each extra line a name.'; else if (!(num(x.rate) > 0)) bad = 'Enter a rate for "' + x.item_name + '".'; else if (!(num(x.qty) > 0)) bad = 'Enter a quantity for "' + x.item_name + '".'; });
+    if (bad) { msg.innerHTML = '<div class="err">' + esc(bad) + '</div>'; return; }
+    if (!lines.length && !ex.length) { msg.innerHTML = '<div class="err">Enter a rate for at least one item.</div>'; return; }
+    var f = document.getElementById('qf').files[0];
+    if (f) {
+      var okt = /\.(pdf|docx?)$/i.test(f.name);
+      if (!okt) { msg.innerHTML = '<div class="err">Attach a PDF or Word file.</div>'; return; }
+      if (f.size > 5 * 1024 * 1024) { msg.innerHTML = '<div class="err">The file is larger than 5 MB.</div>'; return; }
+    }
     var info = { quote_date: val('qd'), contact: val('qc'), quote_ref: val('qr'), payment_terms: val('qp'), validity_days: val('qv'), remarks: val('qm') };
     btn.disabled = true; btn.textContent = 'Sending...';
-    call('vq_submit', { p_token: token, p_info: info, p_lines: lines }).then(function (r) {
+    upload(f).then(function (file) {
+      return call('vq_submit', { p_token: token, p_info: info, p_lines: lines, p_extras: ex, p_file: file });
+    }).then(function (r) {
       return call('vq_get', { p_token: token }).then(function (d) { D = d; render(r.version); });
     }).catch(function (e) { btn.disabled = false; btn.textContent = 'Send quotation'; msg.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
+  }
+  function upload(f) {
+    if (!f) return Promise.resolve(null);
+    var safe = f.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80), path = token + '/' + Date.now() + '_' + safe;
+    return fetch(C.SUPABASE_URL + '/storage/v1/object/vendor-quotes/' + path, { method: 'POST', headers: { 'apikey': C.SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + C.SUPABASE_ANON_KEY, 'Content-Type': f.type || 'application/octet-stream', 'x-upsert': 'false' }, body: f })
+      .then(function (r) { if (!r.ok) throw new Error('The file could not be uploaded. Try a smaller PDF or Word file, or send without it.'); return { path: path, name: f.name }; });
   }
   function val(id) { return document.getElementById(id).value; }
 
