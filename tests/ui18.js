@@ -1,4 +1,5 @@
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { check, finish } = require('./lib');
 const BASE = 'http://localhost:8731/';
 const DOC = 'aaaaaaaa-0000-0000-0000-000000000001', PODOC = 'aaaaaaaa-0000-0000-0000-000000000002';
 const MODE = process.argv[2] || 'admin';
@@ -85,6 +86,8 @@ window.__rpc0 = (n,a)=>window.__sbc.__rpc0b(n,a); window.supabase = { createClie
   await page.click('details.dgr summary >> nth=2'); await page.waitForTimeout(300);
   console.log('table rows after open:', await page.$$eval('details[open] tr.clk', e => e.length));
   await page.screenshot({ path: (require('os').tmpdir()+'/p11_sum.png'), fullPage: true });
-  console.log('ERRORS:', JSON.stringify(errs.filter(e => !/totals|top_vendors|length|accounts.google|agent-proxy|by_item|by_property/.test(e))).slice(0, 600));
+  check('budget page has collapsed groups', (await go('#/po/budget'), await page.$$eval('details.dgr', e => e.length)) >= 1);
+  check('asset summary has five groups', (await go('#/summary'), await page.waitForTimeout(1500), await page.$$eval('details.dgr', e => e.length)) === 5);
+  finish(errs);
   await browser.close();
 })();

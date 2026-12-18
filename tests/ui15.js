@@ -1,4 +1,5 @@
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { check, finish } = require('./lib');
 const BASE = 'http://localhost:8731/';
 const DOC = 'aaaaaaaa-0000-0000-0000-000000000001', PODOC = 'aaaaaaaa-0000-0000-0000-000000000002';
 const MODE = process.argv[2] || 'admin';
@@ -100,6 +101,9 @@ window.__rpc0 = (n,a)=>window.__sbc.__rpc0b(n,a); window.supabase = { createClie
   await go('#/report'); console.log('#/report ->', await page.evaluate(() => location.hash)); await go('#/areports/service'); console.log('#/areports/service ->', await page.evaluate(() => location.hash)); await go('#/po/reports'); console.log('#/po/reports ->', await page.evaluate(() => location.hash));
   await go('#/users'); console.log('USERS left:', await page.$$eval('.setnav .sni, .setnav .sntitle', e => e.map(x => x.textContent.trim() + (x.classList.contains('on') ? '*' : '')).join(' | ')), '| seg switch present:', await page.$$eval('.seg a[href="#/roles"]', e => e.length));
   await go('#/roles'); console.log('ROLES left:', await page.$$eval('.setnav .sni', e => e.map(x => x.textContent.trim() + (x.classList.contains('on') ? '*' : '')).join(' | ')));
-  console.log('ERRORS:', JSON.stringify(errs.filter(e => !/totals|top_vendors|length|accounts.google|agent-proxy|by_item|by_property/.test(e))).slice(0, 900));
+  check('dashboard shows collapsed groups', (await go('#/po/dash'), await page.$$eval('details.dgr', e => e.length)) >= 3);
+  await go('#/reports/po_spend'); check('reports dropdown lists many reports', await page.$$eval('#rsel option', e => e.length) >= 10);
+  await page.click('#rgen'); await page.waitForTimeout(1200); check('Excel button enabled after generating', await page.$eval('#rxl', e => !e.disabled));
+  finish(errs);
   await browser.close();
 })();

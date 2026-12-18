@@ -1,4 +1,5 @@
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { check, finish } = require('./lib');
 const BASE = 'http://localhost:8731/';
 const DOC = 'aaaaaaaa-0000-0000-0000-000000000001', PODOC = 'aaaaaaaa-0000-0000-0000-000000000002';
 const MODE = process.argv[2] || 'admin';
@@ -75,6 +76,8 @@ window.__rpc0 = (n,a)=>window.__sbc.__rpc0b(n,a); window.supabase = { createClie
   console.log('BACKUP card:', await page.$$eval('#bkgo', e => e.length), 'button(s)');
   await page.click('#bkgo'); await page.waitForTimeout(2500);
   console.log('SHEETS:', await page.evaluate(() => window.__sheets.length), 'FILE:', await page.evaluate(() => window.__file), 'STATUS:', await txt('#bkst', 200));
-  console.log('ERRORS:', JSON.stringify(errs.filter(e => !/zzzz|top_vendors|length|accounts.google|agent-proxy|by_item|by_property/.test(e))).slice(0, 600));
+  check('backup built one sheet per table (49)', (await page.evaluate(() => window.__sheets.length)) === 49);
+  check('backup file name starts with backup-', /^backup-\d{4}-\d{2}-\d{2}\.xlsx$/.test(await page.evaluate(() => window.__file) || ''));
+  finish(errs);
   await browser.close();
 })();

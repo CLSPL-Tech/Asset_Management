@@ -1,4 +1,5 @@
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { check, finish } = require('./lib');
 const BASE = 'http://localhost:8731/';
 const DOC = 'aaaaaaaa-0000-0000-0000-000000000001', PODOC = 'aaaaaaaa-0000-0000-0000-000000000002';
 const MODE = process.argv[2] || 'admin';
@@ -88,6 +89,8 @@ window.__rpc0 = (n,a)=>window.__sbc.__rpc0b(n,a); window.supabase = { createClie
   await page.screenshot({ path: (require('os').tmpdir()+'/p10_rfq.png'), fullPage: true });
   await page.click('#rfaward'); await page.waitForTimeout(800);
   console.log('MODAL:', (await page.$eval('.modal, #modal, [role=dialog]', e => e.innerText).catch(()=> 'none')).replace(/\n+/g,' | ').slice(0, 400));
-  console.log('ERRORS:', JSON.stringify(errs.filter(e => !/totals|top_vendors|length|accounts.google|agent-proxy|by_item|by_property/.test(e))).slice(0, 600));
+  check('award radios shown for every item', (await page.$$eval('input[data-aw]', e => e.length)) >= 4);
+  check('award confirm dialog opened', /Send the award for approval/.test(await page.evaluate(() => document.body.innerText)));
+  finish(errs);
   await browser.close();
 })();

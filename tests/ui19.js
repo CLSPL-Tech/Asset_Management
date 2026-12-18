@@ -1,4 +1,5 @@
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { check, finish } = require('./lib');
 const BASE = 'http://localhost:8731/';
 const DOC = 'aaaaaaaa-0000-0000-0000-000000000001', PODOC = 'aaaaaaaa-0000-0000-0000-000000000002';
 const MODE = process.argv[2] || 'admin';
@@ -84,5 +85,7 @@ window.__rpc0 = (n,a)=>window.__sbc.__rpc0b(n,a); window.supabase = { createClie
   console.log('SUMMARY groups:', await page.$$eval('details.dgr', e => e.map(d => d.querySelector('summary b').textContent).join(' | ')), '| stats:', await page.$$eval('.stats .stat', e => e.length), '| donuts:', await page.$$eval('.grid2 .card h3', e => e.map(x=>x.textContent).join(' / ')));
   await page.screenshot({ path: (require('os').tmpdir()+'/p12.png'), fullPage: false });
   console.log('heights', await page.$$eval('details.dgr', e => e.map(d => Math.round(d.getBoundingClientRect().height)).join(' ')), 'hb visible:', await page.$$eval('.hb', e => e.map(d => d.getBoundingClientRect().height).join(' ')));
+  check('asset summary has five groups', (await page.$$eval('details.dgr', e => e.length)) === 5);
+  finish(errs);
   await browser.close();
 })();

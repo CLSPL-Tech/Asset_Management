@@ -9,8 +9,8 @@ sleep 1
 FAIL=0
 for t in ../tests/ui*.js; do
   echo "== $t"
-  node "$t" > /tmp/test_out.txt 2>&1 || { FAIL=1; echo "FAILED"; tail -5 /tmp/test_out.txt; }
-  grep -i "pageerror\|page error" /tmp/test_out.txt && FAIL=1
+  node "$t" > /tmp/test_out.txt 2>&1 || FAIL=1
+  grep "^FAIL\|^RESULT" /tmp/test_out.txt
 done
 node ../tests/unit.js
 exit $FAIL

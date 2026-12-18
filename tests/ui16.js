@@ -1,4 +1,5 @@
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { check, finish } = require('./lib');
 const BASE = 'http://localhost:8731/';
 const DOC = 'aaaaaaaa-0000-0000-0000-000000000001', PODOC = 'aaaaaaaa-0000-0000-0000-000000000002';
 const MODE = process.argv[2] || 'admin';
@@ -83,6 +84,8 @@ window.__rpc0 = (n,a)=>window.__sbc.__rpc0b(n,a); window.supabase = { createClie
   console.log('excel:', JSON.stringify(await page.evaluate(() => ({ fn: window.__xl && window.__xl.fn, sheet: window.__xl && window.__xl.wb.s[0][0], aoa: window.__xl && window.__xl.wb.s[0][1].a.slice(0, 9) }))));
   await go('#/reports/a_register'); await page.click('#rgen'); await page.waitForTimeout(800); await page.click('#rxl'); await page.waitForTimeout(800);
   console.log('excel2 rows:', await page.evaluate(() => window.__xl.wb.s[0][1].a.length));
-  console.log('ERRORS:', JSON.stringify(errs.filter(e => !/totals|top_vendors|length|accounts.google|agent-proxy|by_item|by_property/.test(e))).slice(0, 500));
+  check('Excel file was built with a name', !!(await page.evaluate(() => window.__xl && window.__xl.fn)));
+  check('Excel sheet has more than one row', (await page.evaluate(() => window.__xl.wb.s[0][1].a.length)) > 1);
+  finish(errs);
   await browser.close();
 })();

@@ -1,4 +1,5 @@
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { check, finish } = require('./lib');
 const BASE = 'http://localhost:8731/';
 const DOC = 'aaaaaaaa-0000-0000-0000-000000000001', PODOC = 'aaaaaaaa-0000-0000-0000-000000000002';
 const MODE = process.argv[2] || 'admin';
@@ -86,6 +87,12 @@ window.__rpc0 = (n,a)=>window.__sbc.__rpc0b(n,a); window.supabase = { createClie
   await page.fill('#eit tr[data-i="0"] [data-f="qty"]', '7'); await page.click('#efree'); await page.fill('#eit tr[data-i="3"] [data-f="item_name"]', 'Stool'); await page.fill('#edue', '2026-12-30');
   await page.click('#esave'); await page.waitForTimeout(800);
   console.log('CALL:', JSON.stringify(await page.evaluate(() => window.__calls.filter(c => c.w === 'rpc.rfq_edit_open'))).slice(0, 700));
-  console.log('ERRORS:', JSON.stringify(errs.filter(e => !/zzzz|top_vendors|length|accounts.google|agent-proxy|by_item|by_property/.test(e))).slice(0, 600));
+  const ed = await page.evaluate(() => window.__calls.filter(c => c.w === 'rpc.rfq_edit_open'));
+  check('Save sent one rfq_edit_open call', ed.length === 1, ed.length);
+  const a = (ed[0] || {}).a || {}, items = a.p_items || [];
+  check('edited quantity 7 reached the call', items.some(i => Number(i.qty) === 7), items.map(i => i.qty));
+  check('new line Stool reached the call', items.some(i => i.item_name === 'Stool'));
+  check('due date reached the call', (a.p_head || {}).due_date === '2026-12-30', a.p_head);
+  finish(errs);
   await browser.close();
 })();
