@@ -87,6 +87,17 @@ function advPro(advance, recovered, ordered, billedBefore, thisVal) {
   if (ord <= 0 || numv(billedBefore) + t >= ord - 0.5) return Math.round(left * 100) / 100;
   return Math.round(Math.min(left, a * t / ord) * 100) / 100;
 }
+/* 3-way match side card (order, received, billed, advance, paid); shared by the bill page and the RA / final certificate page */
+const poMatchCardHtml = match => match ? `<div class="card"><h3 style="margin-top:0">3-way match</h3>
+    <div class="trow"><span>Order value (latest version)</span><b>${poMoney(match.ordered)}</b></div><div class="trow"><span>Received (approved, accepted)</span><b>${poMoney(match.received)}</b></div>
+    <div class="trow"><span>Billed so far (bills and RA bills)</span><b>${poMoney(match.invoiced)}</b></div>
+    <div class="trow"><span>Received, not yet billed</span><b>${poMoney(numv(match.unbilled_taxable) + numv(match.unbilled_gst))}</b></div>
+    <div class="trow"><span>Advance booked</span><b>${poMoney(match.advance)}</b></div><div class="trow"><span>Advance recovered on bills</span><b>${poMoney(match.adv_recovered)}</b></div>
+    <div class="trow"><span>Advance still to recover</span><b>${poMoney(match.adv_left)}</b></div>
+    <div class="trow"><span>Paid so far</span><b>${poMoney(match.paid)}</b></div><div class="trow grand"><span>Booked invoices less paid</span><b>${poMoney(match.balance_to_pay)}</b></div>
+    <p class="mute">The last line covers only bills already booked. Received work that is not yet billed is not in it.</p>
+    ${(match.flags || []).map(f => `<p class="err">${esc(f)}</p>`).join('') || '<p class="mute">No mismatch.</p>'}<p class="mute">Tolerance ${esc(match.tolerance_pct)}%.</p></div>` : '';
+
 async function poInvoice(id) {
   await poLoad();
   if (id.startsWith('newra-') || id.startsWith('newfin-')) return poInvoiceRA(id);
@@ -105,15 +116,7 @@ async function poInvoice(id) {
   const match = base ? await rpc('po_match', { p_base: base }) : null;
   const edit = isNew || (d.status === 'draft' && (poCan('procurement', 'admin') || d.created_by === S.userId)), reload = () => poInvoice(id).catch(fail);
   const paid = pays.reduce((s, p) => s + numv(p.amount), 0), bal = d ? numv(d.total) - paid : 0;
-  const matchCard = match ? `<div class="card"><h3 style="margin-top:0">3-way match</h3>
-    <div class="trow"><span>Order value (latest version)</span><b>${poMoney(match.ordered)}</b></div><div class="trow"><span>Received (approved, accepted)</span><b>${poMoney(match.received)}</b></div>
-    <div class="trow"><span>Billed so far (bills and RA bills)</span><b>${poMoney(match.invoiced)}</b></div>
-    <div class="trow"><span>Received, not yet billed</span><b>${poMoney(numv(match.unbilled_taxable) + numv(match.unbilled_gst))}</b></div>
-    <div class="trow"><span>Advance booked</span><b>${poMoney(match.advance)}</b></div><div class="trow"><span>Advance recovered on bills</span><b>${poMoney(match.adv_recovered)}</b></div>
-    <div class="trow"><span>Advance still to recover</span><b>${poMoney(match.adv_left)}</b></div>
-    <div class="trow"><span>Paid so far</span><b>${poMoney(match.paid)}</b></div><div class="trow grand"><span>Booked invoices less paid</span><b>${poMoney(match.balance_to_pay)}</b></div>
-    <p class="mute">The last line covers only bills already booked. Received work that is not yet billed is not in it.</p>
-    ${(match.flags || []).map(f => `<p class="err">${esc(f)}</p>`).join('') || '<p class="mute">No mismatch.</p>'}<p class="mute">Tolerance ${esc(match.tolerance_pct)}%.</p></div>` : '';
+  const matchCard = poMatchCardHtml(match);
   const pre = isNew && match && (numv(match.unbilled_taxable) + numv(match.unbilled_gst)) > 0.004 ? { tx: numv(match.unbilled_taxable).toFixed(2), gs: numv(match.unbilled_gst).toFixed(2) } : null;
   const advOn = !!match && numv(match.advance) > 0 && (isNew || d.kind !== 'advance') && (edit || numv(d.mobil_amt) > 0);
   const acts = [];

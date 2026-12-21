@@ -65,6 +65,10 @@ async function poInvoiceRA(id) {
   }
   RA.lines = lines;
   const dm = doc ? ((await sb.from('po_documents').select('gst_mode,import_note').eq('id', doc.id).maybeSingle()).data || {}) : {};
+  // PO final certificate: pre-fill from received work that is not yet billed (same figures the plain bill page uses)
+  const mtc = base ? await rpc('po_match', { p_base: base }).catch(() => null) : null;
+  const fm = isNew && kind === 'final' && !isWO ? mtc : null;
+  const fpre = fm && numv(fm.unbilled_taxable) + numv(fm.unbilled_gst) > 0.004 ? { tx: numv(fm.unbilled_taxable).toFixed(2), gs: numv(fm.unbilled_gst).toFixed(2) } : null;
   const f = doc ? (dm.gst_mode === 'none' || (!dm.gst_mode && !dm.import_note) ? 0 : 1) : 1;
   const calc = () => {
     let gross = 0, gs = 0; RA.lines.forEach(l => { const q = numv(l.this_qty), a = q * numv(l.rate); gross += a; gs += a * numv(l.gst) / 100 * f; });
@@ -100,7 +104,7 @@ async function poInvoiceRA(id) {
   const certHtml = () => {
     if (kind !== 'final') return '';
     if (isNew) return isWO ? '<p class="mute">The certificate is calculated from the approved and submitted RA bills for this work order: it releases the retention held. Save to see the figures.</p>'
-      : '<p class="mute">For a purchase order, enter the amounts. Add the reason for any deduction.</p>';
+      : `<p class="mute">${fpre ? 'The amounts are filled from approved receipts that are not yet billed. Change them if the final certificate differs.' : 'For a purchase order, enter the amounts. Add the reason for any deduction.'}</p>`;
     if (cert && cert.mode === 'auto') return `<div class="card"><h3 style="margin-top:0">Final payment certificate</h3>
       <div class="trow"><span>RA bills counted</span><b>${esc(cert.bills)}</b></div><div class="trow"><span>Total work done</span><b>${m(cert.work_done)}</b></div>
       <div class="trow"><span>GST billed</span><b>${m(cert.gst_billed)}</b></div><div class="trow"><span>Mobilisation recovered</span><b>${m(cert.mobil_recovered)}</b></div>
@@ -125,13 +129,13 @@ async function poInvoiceRA(id) {
         ${isNew ? `<div><label>Kind</label><select id="rkind"><option value="bill">Bill (against receipt)</option><option value="advance">Advance</option>${isWO ? `<option value="ra" ${kind === 'ra' ? 'selected' : ''}>RA bill (running account)</option>` : ''}<option value="final" ${kind === 'final' ? 'selected' : ''}>Final payment certificate</option></select></div>` : ''}
         <div><label>${kind === 'ra' ? 'Bill number' : 'Certificate number'}</label>${edit ? `<input id="rno" value="${esc(d ? d.inv_no : '')}">` : `<div class="ro">${esc(d.inv_no)}</div>`}</div>
         <div><label>Date</label>${edit ? `<input id="rdt" type="date" value="${esc(dateStr)}">` : `<div class="ro">${esc(poDate(d.inv_date))}</div>`}</div>
-        ${kind === 'final' && !isWO && isNew ? '<div><label>Taxable amount</label><input id="rtx" type="number" min="0" step="any"></div><div><label>GST amount</label><input id="rgs" type="number" min="0" step="any"></div><div><label>Less deduction</label><input id="raoth" type="number" min="0" step="any"></div><div><label>Reason for deduction</label><input id="raon"></div>' : ''}
+        ${kind === 'final' && !isWO && isNew ? `<div><label>Taxable amount</label><input id="rtx" type="number" min="0" step="any" value="${fpre ? fpre.tx : ''}"></div><div><label>GST amount</label><input id="rgs" type="number" min="0" step="any" value="${fpre ? fpre.gs : ''}"></div><div><label>Less deduction</label><input id="raoth" type="number" min="0" step="any"></div><div><label>Reason for deduction</label><input id="raon"></div>` : ''}
         ${kind === 'final' && !isWO && !isNew && edit ? `<div><label>Taxable amount</label><input id="rtx" type="number" min="0" step="any" value="${esc(d.taxable)}"></div><div><label>GST amount</label><input id="rgs" type="number" min="0" step="any" value="${esc(d.gst)}"></div><div><label>Less deduction</label><input id="raoth" type="number" min="0" step="any" value="${esc(d.other_amt)}"></div><div><label>Reason for deduction</label><input id="raon" value="${esc(d.other_note || '')}"></div>` : ''}
         ${kind === 'final' && isWO && edit ? `<div><label>Less deduction (optional)</label><input id="raoth" type="number" min="0" step="any" value="${d ? esc(d.other_amt) : ''}"></div><div><label>Reason for deduction</label><input id="raon" value="${esc(d ? d.other_note || '' : '')}"></div>` : ''}
         <div class="wide2"><label>Note</label>${edit ? `<textarea id="rnote" rows="2">${esc(d ? d.note || '' : '')}</textarea>` : `<div class="ro">${esc(d.note) || '-'}</div>`}</div></div></div>
       ${kind === 'ra' ? `<div class="card"><h3 style="margin-top:0">Work done (per item)</h3>${edit ? '<p class="mute">Quantities are filled from approved receipts that are not yet billed. Change them if this bill covers less.</p><p><button class="btn sec" id="rafill" type="button">Fill again from Receive</button></p>' : ''}${lineTable()}</div><div class="card" id="rasum">${sumBox()}</div>` : certHtml()}
       ${!isNew && pays.length ? `<div class="card"><h3 style="margin-top:0">Payments</h3><div class="tw"><table><thead><tr><th>Date</th><th class="num">Amount</th><th>Reference</th><th>By</th></tr></thead><tbody>${pays.map(p => `<tr><td>${esc(poDate(p.paid_on))}</td><td class="num">${poMoney(p.amount)}</td><td>${esc(p.ref)}</td><td>${esc(p.by_name)}</td></tr>`).join('')}</tbody></table></div><div class="trow grand"><span>Balance</span><b>${poMoney(bal)}</b></div></div>` : ''}
-    </div><div>${kind === 'ra' && isWO && poCan('procurement', 'admin') && !isNew ? '' : ''}${kind === 'ra' && terms ? `<div class="card"><h3 style="margin-top:0">Terms</h3><div class="trow"><span>Retention</span><b>${esc(terms.retention_pct)}%</b></div>${terms.mobil_pct != null ? `<div class="trow"><span>Mobilisation recovery</span><b>${esc(terms.mobil_pct)}%</b></div>` : ''}${poCan('procurement', 'admin') ? '<button class="btn sec" id="rterms" style="margin-top:6px">Change for this order</button>' : ''}</div>` : ''}${isNew ? '' : sideBoxes}</div></div>`;
+    </div><div>${poMatchCardHtml(mtc)}${kind === 'ra' && isWO && poCan('procurement', 'admin') && !isNew ? '' : ''}${kind === 'ra' && terms ? `<div class="card"><h3 style="margin-top:0">Terms</h3><div class="trow"><span>Retention</span><b>${esc(terms.retention_pct)}%</b></div>${terms.mobil_pct != null ? `<div class="trow"><span>Mobilisation recovery</span><b>${esc(terms.mobil_pct)}%</b></div>` : ''}${poCan('procurement', 'admin') ? '<button class="btn sec" id="rterms" style="margin-top:6px">Change for this order</button>' : ''}</div>` : ''}${isNew ? '' : sideBoxes}</div></div>`;
   $('#rcr').onclick = () => go('#/po/invoices');
   if (isNew && $('#rkind')) $('#rkind').onchange = e => { const k = e.target.value; if (k === 'ra') go('#/po/invoice/newra-' + docId); else if (k === 'final') go('#/po/invoice/newfin-' + docId); else { window.POINV_KIND = k; go('#/po/invoice/new-' + docId); } };
   const upd = () => {
