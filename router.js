@@ -63,7 +63,7 @@ const landing = () => S.mods.po ? '#/po/dash' : '#/' + TABS[S.profile.role][0][0
 const setItems = () => {
   const po = !!(S.mods && S.mods.po), pr = po && poCan('procurement', 'admin'), pa = po && poCan('admin'), ae = !!(S.mods && S.mods.asset) && canEdit(), ap = !!(S.mods && S.mods.asset) && can('procurement');
   return [
-    { k: 'flow', t: 'Approval settings', h: '#/po/flow', ok: pa }, { k: 'masters', t: 'Masters', h: mastersHref(), ok: pr || ae },
+    { k: 'masters', t: 'Masters', h: mastersHref(), ok: pr || ae }, { k: 'flow', t: 'Approval settings', h: '#/po/flow', ok: pa },
     { k: 'users', t: 'Users and roles', h: '#/users', ok: pa || ap }, { k: 'terms', t: 'Terms', h: '#/po/masters/terms', ok: pr }, { k: 'appset', t: 'App settings', h: '#/po/masters/settings', ok: pr }].filter(x => x.ok);
 };
 /* Masters: one tab strip, top-down (organisation, places, assets, procurement). 'a' = asset side, 'p' = PO side */

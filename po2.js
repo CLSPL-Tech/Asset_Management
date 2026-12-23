@@ -2,7 +2,7 @@
 /* Left sidebar of the PO module: [key, label, roles allowed or null for all, group] */
 const PO_SIDE = r => {
   const g = [
-    ['Overview', [['po/dash', 'Dashboard'], ...(poCan('admin') ? [['po/check', 'Data check']] : []), ['po/inbox', 'My approvals']]],
+    ['Overview', [['po/dash', 'Dashboard'], ['po/inbox', 'My approvals']]],
     ['Budget', [['po/budget', 'Budget']]],
     ['Procure to Pay', [['po/indents', 'Indent'], ['po/rfqs', 'RFQ2'], ['po/docs', 'Procure (PO / WO)'], ['po/receipts', 'Receive'], ['po/invoices', 'Pay']]],
     ['Asset and Stock', [['po/installs', 'Add asset/stock'], ['po/stock', 'Inventory'], ['po/mtos', 'Transfer'], ['po/discards', 'Discard']]],

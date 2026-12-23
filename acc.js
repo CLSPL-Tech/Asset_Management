@@ -31,7 +31,46 @@ const accLabel = () => S.accRole || [S.mods.asset ? ROLE_LABEL[S.profile.role] :
 /* name and role chip in the header */
 function accHeader() {
   const w = $('#who'); if (!w) return;
-  w.innerHTML = `<span class="uname">${esc(S.profile.full_name || S.profile.email)}</span><span class="rchip">${esc(accLabel())}</span>`;
+  const dc = S.mods && S.mods.po && poCan('admin');
+  w.innerHTML = `<button type="button" class="uname umb" id="umb" aria-haspopup="true" aria-expanded="false">${esc(S.profile.full_name || S.profile.email)} &#9662;</button><span class="rchip">${esc(accLabel())}</span>
+    <div class="umenu" id="umenu" hidden><button type="button" data-um="profile">Profile</button><button type="button" data-um="pw">Change password</button>${dc ? '<button type="button" data-um="check">Data check</button>' : ''}</div>`;
+  if (w.dataset.bound) return;
+  w.dataset.bound = '1';   // bind once: accHeader runs again after every role refresh
+  const menu = () => $('#umenu'), shut = () => { const m = menu(); if (m) m.hidden = true; const b = $('#umb'); if (b) b.setAttribute('aria-expanded', 'false'); };
+  w.addEventListener('click', e => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.id === 'umb') { const m = menu(); m.hidden = !m.hidden; t.setAttribute('aria-expanded', String(!m.hidden)); return; }
+    const k = t.dataset.um; if (!k) return; shut();
+    if (k === 'check') go('#/po/check'); else if (k === 'profile') accProfile(); else if (k === 'pw') accPassword();
+  });
+  document.addEventListener('click', e => { if (!e.target.closest('#who')) shut(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') shut(); });
+}
+/* Profile: the person edits only their own display name; the email and role are shown but locked */
+function accProfile() {
+  modal({
+    title: 'Profile', save: 'Save',
+    body: `<label>Name</label><input id="upn" value="${esc(S.profile.full_name || '')}" autocomplete="off"><label>Email</label><input value="${esc(S.profile.email || '')}" disabled><label>Role</label><input value="${esc(accLabel())}" disabled>`,
+    onSave: async () => {
+      const n = mval('upn'); if (!n) throw new Error('Type your name');
+      const { error: er } = await sb.from('profiles').update({ full_name: n }).eq('id', S.profile.id); if (er) throw er;
+      S.profile.full_name = n; accHeader(); toast('Profile saved');
+    }
+  });
+}
+/* Change password: Supabase Auth updates the signed-in user's own password; the person types it, nothing is stored by the app */
+function accPassword() {
+  modal({
+    title: 'Change password', save: 'Change password',
+    body: `<label>New password (min 8 characters)</label><input id="upw1" type="password" autocomplete="new-password"><label>Type it again</label><input id="upw2" type="password" autocomplete="new-password">`,
+    onSave: async () => {
+      const a = $('#upw1').value, b = $('#upw2').value;
+      if (a.length < 8) throw new Error('The password needs at least 8 characters');
+      if (a !== b) throw new Error('The two passwords are not the same');
+      const { error: er } = await sb.auth.updateUser({ password: a }); if (er) throw er;
+      toast('Password changed');
+    }
+  });
 }
 
 /* the backend ceiling that a grid gives (same rule as the database) */
@@ -105,9 +144,9 @@ async function viewRoles() {
   const mark = p => ACC_MODS.map(([k, t]) => { const x = p[k] || {}; const f = a => x[a] === 2 ? 'All' : x[a] === 1 ? 'Own' : '-'; return `<tr><td>${esc(t)}</td>${ACC_ACTS.map(([a]) => `<td class="num">${f(a)}</td>`).join('')}</tr>`; }).join('');
   view.innerHTML = `${usrSeg('roles')}<div class="card">${pageHead('Roles', addBtn('rnew', '+ New role'))}
     <p class="mute" style="margin-top:0">A role says what a person can see and do in each part of the app. Give every person one role on the Users page. Approvals stay in Approval settings.</p>
-    <div class="tw"><table><thead><tr><th>Role</th><th>Type</th><th>People</th><th></th></tr></thead><tbody>
+    <div class="tw"><table class="utbl"><thead><tr><th>Role</th><th>Type</th><th>People</th><th></th></tr></thead><tbody>
     ${roles.map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${r.builtin ? 'Ready-made' : 'Custom'}</td><td class="num">${cnt[r.name] || 0}</td>
-      <td class="num"><button class="btn sec sm" data-rv="${esc(r.name)}">${r.name === 'Admin' ? 'View' : 'Edit'}</button> <button class="btn sec sm" data-rc="${esc(r.name)}">Copy</button>${!r.builtin ? ` <button class="btn red sm" data-rd="${esc(r.name)}">Delete</button>` : ''}</td></tr>`).join('')}
+      <td class="num"><div class="acts"><button class="btn sec sm" data-rv="${esc(r.name)}">${r.name === 'Admin' ? 'View' : 'Edit'}</button> <button class="btn sec sm" data-rc="${esc(r.name)}">Copy</button>${!r.builtin ? ` <button class="btn red sm" data-rd="${esc(r.name)}">Delete</button>` : ''}</div></td></tr>`).join('')}
     </tbody></table></div></div>`;
   const edit = (r, copy) => {
     const p = JSON.parse(JSON.stringify(r ? r.perms : {})), locked = r && r.name === 'Admin' && !copy;
@@ -163,14 +202,14 @@ async function viewUsers() {
   const roleSel = (u, id) => `<select ${id ? 'id="' + id + '"' : `data-ur="${u.id}"`} ${u && me(u) ? 'disabled' : ''}><option value="">No access</option>${(roles || []).filter(r => roleOk(r) || (u && u.acc_role === r.name)).map(r => `<option value="${esc(r.name)}" ${u && u.acc_role === r.name ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`;
   view.innerHTML = `${usrSeg('users')}<div class="card">${pageHead('Users', addBtn('uadd', '+ Add user') + (admin ? '<button class="btn red" id="pclr">Remove demo documents</button>' : ''))}
     <p class="mute" style="margin-top:0">One role and one project limit for each person. You create the login here and tell the person their email and temporary password. There is no sign-up on the login page. ${admin ? 'Edit what each role can do on the Roles page.' : ''}</p>
-    <div class="tw"><table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Projects</th>${admin ? '<th>Default project</th>' : ''}<th>Access</th><th>Last sign-in</th><th></th></tr></thead><tbody>
+    <div class="tw"><table class="utbl"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Projects</th>${admin ? '<th>Default project</th>' : ''}<th>Access</th><th>Last sign-in</th><th></th></tr></thead><tbody>
     ${data.map(u => `<tr class="${u.blocked ? 'off' : ''}"><td>${esc(u.full_name)}</td><td>${esc(u.email)}</td>
       <td>${roleSel(u)}</td>
-      <td>${u.po_role === 'admin' ? '<span class="mute">All projects</span>' : `${esc(accProjText(u.proj_ids))} ${me(u) ? '' : `<button class="btn sec sm" data-up="${u.id}">Change</button>`}`}</td>
+      <td>${u.po_role === 'admin' ? '<span class="mute">All projects</span>' : `<div class="acts l">${esc(accProjText(u.proj_ids))} ${me(u) ? '' : `<button class="btn sec sm" data-up="${u.id}">Change</button>`}</div>`}</td>
       ${admin ? `<td>${u.po_role ? `<select data-dp="${u.id}"><option value="">None</option>${PO.projects.filter(p => (p.active || p.id === dpm[u.id]) && (!u.proj_ids || u.proj_ids.includes(p.id))).map(p => `<option value="${p.id}" ${dpm[u.id] === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : '<span class="mute">-</span>'}</td>` : ''}
       <td>${u.blocked ? '<span class="badge damaged">Blocked</span>' : none(u) ? '<span class="badge repairable">Waiting</span>' : '<span class="badge working">Active</span>'}</td>
       <td>${seen[String(u.email).toLowerCase()] ? esc(new Date(seen[String(u.email).toLowerCase()]).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })) : '<span class="mute">never</span>'}</td>
-      <td class="num">${me(u) ? '<span class="mute">You</span>' : `<button class="btn sec sm" data-en="${u.id}">Edit name</button> <button class="btn sec sm" data-pw="${u.id}">Set password</button> <button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button>`}</td></tr>`).join('')}
+      <td class="num">${me(u) ? '<span class="mute">You</span>' : `<div class="acts"><button class="btn sec sm" data-en="${u.id}">Edit name</button> <button class="btn sec sm" data-pw="${u.id}">Set password</button> <button class="btn sec sm" data-blk="${u.id}:${u.blocked ? 0 : 1}">${u.blocked ? 'Unblock' : 'Block'}</button></div>`}</td></tr>`).join('')}
     </tbody></table></div></div>`;
   if (admin) $('#pclr').onclick = async () => { if (!(await confirmBox('Remove all demo (test) documents and their certificates? Real documents are not touched.', 'Remove demo documents'))) return; const { data: n, error: er } = await sb.rpc('po_clear_test'); if (er) return fail(er); toast(n + ' demo documents removed'); };
   $('#uadd').onclick = () => modal({
