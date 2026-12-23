@@ -38,7 +38,9 @@ function modal(o) {
 }
 const confirmBox = (msg, ok = 'Confirm', danger = true) => new Promise(res => {
   let done = false;
-  modal({ title: 'Please confirm', body: `<p>${esc(msg)}</p>`, save: ok, danger, onSave: () => { done = true; res(true); }, onCancel: () => { if (!done) res(false); } });
+  /* Answer only AFTER this dialog has closed (the "after" hook). Answering inside onSave let a second confirmBox, opened straight away by the caller,
+     be closed by this dialog's own closing step: the over-budget warning followed by "Submit this PO?" left the second one vanishing and nothing was submitted. */
+  modal({ title: 'Please confirm', body: `<p>${esc(msg)}</p>`, save: ok, danger, onSave: () => { done = true; }, after: () => res(true), onCancel: () => { if (!done) res(false); } });
 });
 /* Every asset transfer needs approval: this creates the transfer and sends it to the approvers in one step. */
 async function requestAssetTransfer(ids, pid, room, toStore, note) {
