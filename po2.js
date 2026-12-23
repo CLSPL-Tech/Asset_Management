@@ -13,7 +13,8 @@ const PO_NAVKEY = { doc: 'docs', print: 'docs', adv: 'docs', raprint: 'invoices'
 async function poRoute(a) {
   if (!S.poRole) { view.innerHTML = '<div class="card">You do not have access to PO / WO. Ask an admin to give you a role.</div>'; return; }
   const [p, x, y] = a, proc = poCan('procurement', 'admin');
-  { const gm = PO_MODKEY[p]; if (gm && perm(gm, 'v') === 0) { view.innerHTML = '<div class="card">Your role does not include this part of the app. Ask an admin to change your role.</div>'; return; } }
+  { const gm = PO_MODKEY[p], printViaIndent = p === 'print' && perm('indent', 'v') > 0;   // a requester may print the final order of their own indent
+    if (gm && perm(gm, 'v') === 0 && !printViaIndent) { view.innerHTML = '<div class="card">Your role does not include this part of the app. Ask an admin to change your role.</div>'; return; } }
   if (!p || p === 'dash') return poDash();
   if (p === 'docs') return poDocs();
   if (p === 'doc') return poDoc(x);

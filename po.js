@@ -155,11 +155,21 @@ async function poPrintCtx(d) {
 async function poPrint(id) {
   const { data: d, error } = await sb.from('po_documents').select('*').eq('id', id).maybeSingle();
   if (error) throw error; if (!d) { view.innerHTML = '<div class="card">Document not found.</div>'; return; }
+  /* A role without Procure access (an indent-only requester) may print only the FINAL order, and only from an indent they may see. */
+  const viaIndent = perm('procure', 'v') === 0;
+  if (viaIndent) {
+    let ok = d.status === 'issued' && !!d.indent_id;
+    if (ok) {
+      const { data: ind } = await sb.from('po_indents').select('id,requested_by').eq('id', d.indent_id).maybeSingle();
+      ok = !!ind && (perm('indent', 'v') === 2 || ind.requested_by === S.profile.id);
+    }
+    if (!ok) { view.innerHTML = '<div class="card">This order is not available to your role. You can print an order once it is issued, from the indent it was raised for.</div>'; return; }
+  }
   const { data: items } = await sb.from('po_doc_items').select('*').eq('document_id', id).order('line_no');
   const ctx = await poPrintCtx(d);
   view.innerHTML = `<div class="ph noprint"><h2>${esc(d.doc_type)} ${esc(docNo(d))} ${poBadge(d.status)}</h2><div class="pa"><button class="btn sec" id="pback">&larr; Back</button><button class="btn" id="pprint">Print / Save as PDF</button></div></div>
     <p class="mute noprint">In the print window choose <b>Save as PDF</b> as the printer to get a PDF file.</p>${poDocHtml(d, items || [], ctx)}`;
-  $('#pback').onclick = () => go('#/po/doc/' + id);
+  $('#pback').onclick = () => go(viaIndent ? '#/po/indent/' + d.indent_id : '#/po/doc/' + id);
   $('#pprint').onclick = () => { const t = document.title; document.title = d.base_no + (d.amend_no > 0 ? '_A' + d.amend_no : ''); window.onafterprint = () => { document.title = t; window.onafterprint = null; }; window.print(); };
 }
 

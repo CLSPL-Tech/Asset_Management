@@ -181,7 +181,7 @@ async function poIndent(id) {
   const ords = Object.values(latest);
   const trail = (rq.data || []).length || ords.length ? `<div class="card"><h3 style="margin-top:0">Where this indent stands</h3>
     ${(rq.data || []).map(r => `<div class="trow"><span>Quotes ${esc(r.rfq_no)}</span><span>${wfBadge(r.status)} <a href="#/po/rfq/${r.id}">Open</a></span></div>`).join('')}
-    ${ords.map(x => `<div class="trow"><span><b>${esc(x.doc_type)} ${esc(x.base_no)}</b>${x.amend_no > 0 ? ' A' + x.amend_no : ''}<br><span class="mute">${esc((poVend(x.vendor_id) || {}).name || '')} - ${poMoney0(x.grand_total)}</span></span><span>${poBadge(x.status)} <a href="#/po/doc/${x.id}">Open</a> <a href="#/po/print/${x.id}">Download</a></span></div>`).join('')}
+    ${ords.map(x => `<div class="trow"><span><b>${esc(x.doc_type)} ${esc(x.base_no)}</b>${x.amend_no > 0 ? ' A' + x.amend_no : ''}<br><span class="mute">${esc((poVend(x.vendor_id) || {}).name || '')} - ${poMoney0(x.grand_total)}</span></span><span>${poBadge(x.status)} ${perm('procure', 'v') > 0 ? `<a href="#/po/doc/${x.id}">Open</a> ` : ''}${perm('procure', 'v') > 0 || x.status === 'issued' ? `<a href="#/po/print/${x.id}">Download</a>` : ''}</span></div>`).join('')}
     ${!ords.length ? '<p class="mute">No order has been raised yet.</p>' : ''}</div>` : '';
   view.innerHTML = `<p class="crumbs"><a id="icr">Indents</a> / ${esc(d.indent_no)}</p>${pageHead(`${esc(d.indent_no)} ${wfBadge(d.status)}`, acts.join(''))}
     ${d.status === 'cancelled' ? '<p class="err">Cancelled.</p>' : wfStepper(steps, d.status)}
