@@ -89,6 +89,16 @@
     });
   }
 
+  // The email buttons (Approve / Reject / Ask a question) add ?do=... Nothing is decided by opening the link:
+  // the page only points at the matching button, and the person still presses it and confirms.
+  function hint() {
+    var d = new URLSearchParams(location.search).get('do'), id = { approve: 'bap', reject: 'bre', query: 'bqu' }[d];
+    if (!id) return;
+    var b = document.getElementById(id), n = document.getElementById('note'); if (!b) return;
+    b.style.outline = '3px solid #222'; b.scrollIntoView({ block: 'center' });
+    if (d !== 'approve' && n) { n.placeholder = d === 'reject' ? 'Write the reason for rejecting, then press Reject.' : 'Write your question, then press Ask a question.'; n.focus(); }
+  }
+
   if (!token) { message('Link not valid', 'This approval link is incomplete. Please use the link in your email.'); return; }
   call('appr_view', { p_token: token }).then(function (d) {
     D = d;
@@ -96,7 +106,7 @@
     if (d.state === 'used') return message('Already done', 'You have already ' + (d.used_action === 'reject' ? 'rejected' : 'approved') + ' this request. Thank you.');
     if (d.state === 'expired') return message('Link expired', 'This link is older than 7 days. Please open the app to decide.');
     if (d.state === 'closed') return message('No action needed', 'This request has already been decided, or has moved on to another approval level.');
-    render();
+    render(); hint();
   }).catch(function (e) { message('Something went wrong', e.message); });
 })();
 </script>

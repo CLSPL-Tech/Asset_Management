@@ -175,6 +175,14 @@ async function poIndent(id) {
   if (poCan('admin') && d.status !== 'draft') acts.push('<button class="btn sec" id="infix">Correct project / CAPEX-OPEX</button>');
   if (proc && ['approved', 'sourcing'].includes(d.status)) acts.push('<button class="btn" id="inrfq">Get quotes (RFQ2)</button>');
   const steps = [['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved'], ['sourcing', 'Sourcing'], ['ordered', 'Ordered']];
+  // what happened to this indent: its RFQs and the orders raised from it (the requester can open and download the PO here)
+  const [rq, od] = await Promise.all([sb.from('po_rfqs').select('id,rfq_no,status').eq('indent_id', id).order('created_at'), sb.from('po_documents').select('id,base_no,amend_no,doc_type,vendor_id,status,grand_total').eq('indent_id', id).order('base_no').order('amend_no')]);
+  const latest = {}; (od.data || []).forEach(x => { latest[x.base_no] = x; });          // later amendments overwrite earlier ones
+  const ords = Object.values(latest);
+  const trail = (rq.data || []).length || ords.length ? `<div class="card"><h3 style="margin-top:0">Where this indent stands</h3>
+    ${(rq.data || []).map(r => `<div class="trow"><span>Quotes ${esc(r.rfq_no)}</span><span>${wfBadge(r.status)} <a href="#/po/rfq/${r.id}">Open</a></span></div>`).join('')}
+    ${ords.map(x => `<div class="trow"><span><b>${esc(x.doc_type)} ${esc(x.base_no)}</b>${x.amend_no > 0 ? ' A' + x.amend_no : ''}<br><span class="mute">${esc((poVend(x.vendor_id) || {}).name || '')} - ${poMoney0(x.grand_total)}</span></span><span>${poBadge(x.status)} <a href="#/po/doc/${x.id}">Open</a> <a href="#/po/print/${x.id}">Download</a></span></div>`).join('')}
+    ${!ords.length ? '<p class="mute">No order has been raised yet.</p>' : ''}</div>` : '';
   view.innerHTML = `<p class="crumbs"><a id="icr">Indents</a> / ${esc(d.indent_no)}</p>${pageHead(`${esc(d.indent_no)} ${wfBadge(d.status)}`, acts.join(''))}
     ${d.status === 'cancelled' ? '<p class="err">Cancelled.</p>' : wfStepper(steps, d.status)}
     <div class="pdgrid"><div>
@@ -192,7 +200,7 @@ async function poIndent(id) {
       <div class="card"><div class="ph"><h3 style="margin:0">Items</h3>${edit ? '<div class="pa"><button class="btn sec sm" id="inpick">+ From item master</button><button class="btn sec sm" id="infree">+ Free line</button></div>' : ''}</div>
         <div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Description</th><th>Unit</th><th class="num">Qty</th><th class="num">Est. rate</th><th class="num">GST %</th><th class="num">Est. amount</th><th></th></tr></thead><tbody id="init">${indRows(edit)}</tbody></table></div>
         <p class="mute">Estimated value (before GST): <b id="intot">${poMoney(indTotal())}</b>${d.budget != null ? ` against a budget of ${poMoney0(d.budget)}` : ''}. Rates here are estimates; the real rates come from quotes or the order.</p><p class="err" id="inover"></p></div>
-    </div><div>${sideBoxes}</div></div>`;
+    </div><div>${trail}${sideBoxes}</div></div>`;
   $('#icr').onclick = () => go('#/po/indents');
   const over = () => { const b = $('#inover'), bud = edit ? mval('inbud') : d.budget; if (b) b.textContent = bud !== '' && bud != null && indTotal() > numv(bud) ? 'The estimated value is above the budget.' : ''; };
   over();
