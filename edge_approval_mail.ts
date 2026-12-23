@@ -101,8 +101,8 @@ export function emailHtml(o: { name: string; by: string; label: string; title: s
     <p style="margin:0"><b>${esc(o.label)}</b>: ${esc(o.title)}<br>${o.project ? 'Project: ' + esc(o.project) + '<br>' : ''}Amount: <b>${esc(o.amount)}</b><br>Approval level: ${esc(o.level)}</p>
     ${o.pack ? packHtml(o.pack) : '<p style="color:#6b6b6b">The full details are on the approval page.</p>'}
     <hr style="border:0;border-top:1px solid #e7e0d6;margin:22px 0 14px"><p style="margin:0 0 10px"><b>Your decision</b></p>
-    ${btn('Approve', '#15803d', o.link + '&do=approve')}${btn('Reject', '#b3261e', o.link + '&do=reject')}${btn('Ask a question', '#6b6b6b', o.link + '&do=query')}
-    <p style="font-size:12px;color:#6b6b6b;margin-top:14px">Each button opens your private page, where you confirm the decision. No login is needed. The link is personal to you and works for 7 days. Please do not forward this email.</p></div>`;
+    ${btn('Approve', '#15803d', o.link + '&do=approve')}${btn('Reject', '#b3261e', o.link + '&do=reject')}${btn('Ask a question', '#6b6b6b', o.link + '&do=query')}${btn('Put on hold', '#b7791f', o.link + '&do=hold')}
+    <p style="font-size:12px;color:#6b6b6b;margin-top:14px">Each button opens your private page, where you confirm the decision. No login is needed. The link is personal to you and stays valid until the request is decided. Please do not forward this email.</p></div>`;
 }
 
 // ---------- query raised / query answered ----------
@@ -136,11 +136,11 @@ async function sendNote(admin: any, actId: number) {
     <p>Dear ${esc(c.to_name)},</p><p>${esc(head)}</p>
     <p style="margin:0"><b>${esc(label)}</b>: ${esc(r.title || '')}<br>${r.project ? 'Project: ' + esc(r.project) + '<br>' : ''}Amount: <b>${esc(amt(r.amount))}</b></p>
     ${isReply && c.query_note ? box('Your question', c.query_by || 'you', c.query_note) : ''}${box(isReply ? 'Answer' : 'Question', c.actor, c.note)}
-    ${isReply ? (pack ? packHtml(pack) : '') + `<hr style="border:0;border-top:1px solid #e7e0d6;margin:22px 0 14px"><p style="margin:0 0 10px"><b>Your decision</b></p>${btn('Approve', '#15803d', approveLink + '&do=approve')}${btn('Reject', '#b3261e', approveLink + '&do=reject')}${btn('Ask a question', '#6b6b6b', approveLink + '&do=query')}<p style="font-size:12px;color:#6b6b6b;margin-top:14px">Each button opens your private page, where you confirm the decision. No login is needed. The link is personal to you and works for 7 days. Please do not forward this email.</p>`
+    ${isReply ? (pack ? packHtml(pack) : '') + `<hr style="border:0;border-top:1px solid #e7e0d6;margin:22px 0 14px"><p style="margin:0 0 10px"><b>Your decision</b></p>${btn('Approve', '#15803d', approveLink + '&do=approve')}${btn('Reject', '#b3261e', approveLink + '&do=reject')}${btn('Ask a question', '#6b6b6b', approveLink + '&do=query')}${btn('Put on hold', '#b7791f', approveLink + '&do=hold')}<p style="font-size:12px;color:#6b6b6b;margin-top:14px">Each button opens your private page, where you confirm the decision. No login is needed. The link is personal to you and stays valid until the request is decided. Please do not forward this email.</p>`
       : `<p style="margin-top:18px">${btn('Open the request', '#b4532a', appLink)}</p><p style="font-size:12px;color:#6b6b6b">Opening the request needs your login. Use Reply to query on the approval card to answer.</p>`}</div>`;
   const text = (testNote ? testNote + '\n\n' : '') + `Dear ${c.to_name},\n\n${head}\n\n${label}: ${r.title || ''}\n${r.project ? 'Project: ' + r.project + '\n' : ''}Amount: ${amt(r.amount)}\n\n`
     + (isReply && c.query_note ? `Your question (${c.query_by || 'you'}): ${c.query_note}\n` : '') + `${isReply ? 'Answer' : 'Question'} (${c.actor}): ${c.note}\n`
-    + (isReply ? (pack ? packText(pack) + '\n' : '') + `\nTo approve, reject or ask again (no login needed, link works for 7 days, please do not forward):\n${approveLink}\n` : `\nOpen the request in the app (login needed):\n${appLink}\n`);
+    + (isReply ? (pack ? packText(pack) + '\n' : '') + `\nTo approve, reject or ask again (no login needed, link stays valid until the request is decided, please do not forward):\n${approveLink}\n` : `\nOpen the request in the app (login needed):\n${appLink}\n`);
   try {
     await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : c.to_email, replyTo: c.from_addr, subject, text, html });
     return out({ ok: true, mode: c.mode, sent: [c.to_name] });
@@ -173,7 +173,7 @@ Deno.serve(async (req) => {
       if (!a.email || !okMail(a.email)) { failed.push({ name: a.name, reason: 'no email address' }); continue; }
       const link = c.base + 'approve.html?t=' + a.token;
       const text = (test ? `TEST MODE. In Live mode this message would go to ${a.name} <${a.email}>.\n\n` : '')
-        + `Dear ${a.name},\n\n${r.by || 'A colleague'} has sent a request for your approval.\n\n${r.step_label || 'Request'}: ${r.title || ''}\n${r.project ? 'Project: ' + r.project + '\n' : ''}Amount: ${amt(r.amount)}\nApproval level: ${r.level} of ${r.levels}\n\nOpen this private link to approve, reject, or ask a question. No login is needed:\n${link}\n\nThe link is personal to you and works for 7 days. Please do not forward this email.\n\nThank you.`;
+        + `Dear ${a.name},\n\n${r.by || 'A colleague'} has sent a request for your approval.\n\n${r.step_label || 'Request'}: ${r.title || ''}\n${r.project ? 'Project: ' + r.project + '\n' : ''}Amount: ${amt(r.amount)}\nApproval level: ${r.level} of ${r.levels}\n\nOpen this private link to approve, reject, or ask a question. No login is needed:\n${link}\n\nThe link is personal to you and stays valid until the request is decided. Please do not forward this email.\n\nThank you.`;
       try {
         await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : a.email, replyTo: c.from_addr, subject: (test ? '[TEST] ' : '') + 'Approval needed: ' + (r.step_label || 'Request') + ' - ' + (r.title || ''),
           text: pack ? text.replace('\n\nOpen this private link', packText(pack) + '\n\nOpen this private link') : text,

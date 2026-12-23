@@ -64,27 +64,28 @@
       '<span class="mute">Your level</span><span>' + esc(D.level) + ' of ' + esc(D.levels) + '</span></div>' +
       (hist ? '<p class="mute" style="margin:12px 0 0">So far</p><ul>' + hist + '</ul>' : '') +
       '<p class="mute" style="margin-bottom:0">Need more detail? <a href="' + esc(appLink()) + '" target="_blank" rel="noopener">Open it in the app</a> (login needed).</p></div>' +
-      (D.flag === 'query' ? '<div class="flag"><b>Query raised' + (D.flag_by ? ' by ' + esc(D.flag_by) : '') + ':</b> ' + esc(D.flag_note) + '</div>' : '') +
+      (D.flag === 'query' || D.flag === 'hold' ? '<div class="flag"><b>' + (D.flag === 'hold' ? 'On hold' : 'Query raised') + (D.flag_by ? ' by ' + esc(D.flag_by) : '') + ':</b> ' + esc(D.flag_note) + '</div>' : '') +
       (msg ? '<div class="ok">' + esc(msg) + '</div>' : '') +
-      '<div class="card"><label for="note" class="mute">Note (needed to reject or ask a question; optional to approve)</label><textarea id="note"></textarea>' +
-      '<div class="row"><button class="yes" id="bap">Approve</button><button class="no" id="bre">Reject</button><button class="q" id="bqu">Ask a question</button></div><div id="err"></div></div>';
+      '<div class="card"><label for="note" class="mute">Note (needed to reject, ask a question or put on hold; optional to approve)</label><textarea id="note"></textarea>' +
+      '<div class="row"><button class="yes" id="bap">Approve</button><button class="no" id="bre">Reject</button><button class="q" id="bqu">Ask a question</button><button class="q" id="bho">Put on hold</button></div><div id="err"></div></div>';
     document.getElementById('bap').onclick = function () { act('approve'); };
     document.getElementById('bre').onclick = function () { act('reject'); };
     document.getElementById('bqu').onclick = function () { act('query'); };
+    document.getElementById('bho').onclick = function () { act('hold'); };
   }
 
   function act(kind) {
     var note = document.getElementById('note').value.trim(), err = document.getElementById('err');
     err.innerHTML = '';
     if (kind !== 'approve' && !note) { err.innerHTML = '<div class="err">Write a note first.</div>'; return; }
-    var ask = { approve: 'Approve this request?', reject: 'Reject this request? It goes back to the person who sent it.', query: 'Send this question to the requester?' }[kind];
+    var ask = { approve: 'Approve this request?', reject: 'Reject this request? It goes back to the person who sent it.', query: 'Send this question to the requester?', hold: 'Put this request on hold?' }[kind];
     if (!window.confirm(ask)) return;
-    ['bap', 'bre', 'bqu'].forEach(function (id) { document.getElementById(id).disabled = true; });
+    ['bap', 'bre', 'bqu', 'bho'].forEach(function (id) { document.getElementById(id).disabled = true; });
     call('appr_decide', { p_token: token, p_action: kind, p_note: note }).then(function (res) {
-      if (kind === 'query') { return call('appr_view', { p_token: token }).then(function (d) { D = d; render('Your question was sent. You can still approve or reject from this page.'); }); }
+      if (kind === 'query' || kind === 'hold') { return call('appr_view', { p_token: token }).then(function (d) { D = d; render(kind === 'hold' ? 'The request is now on hold. The sender can see your note.' : 'Your question was sent. You can still approve or reject from this page.'); }); }
       message(kind === 'approve' ? 'Approved' : 'Rejected', kind === 'approve' ? (res === 'approved' ? 'Thank you. The request is fully approved.' : 'Thank you. It has moved to the next approval level.') : 'Thank you. The request was rejected and sent back.');
     }).catch(function (e) {
-      ['bap', 'bre', 'bqu'].forEach(function (id) { var b = document.getElementById(id); if (b) b.disabled = false; });
+      ['bap', 'bre', 'bqu', 'bho'].forEach(function (id) { var b = document.getElementById(id); if (b) b.disabled = false; });
       err.innerHTML = '<div class="err">' + esc(e.message) + '</div>';
     });
   }
@@ -92,11 +93,11 @@
   // The email buttons (Approve / Reject / Ask a question) add ?do=... Nothing is decided by opening the link:
   // the page only points at the matching button, and the person still presses it and confirms.
   function hint() {
-    var d = new URLSearchParams(location.search).get('do'), id = { approve: 'bap', reject: 'bre', query: 'bqu' }[d];
+    var d = new URLSearchParams(location.search).get('do'), id = { approve: 'bap', reject: 'bre', query: 'bqu', hold: 'bho' }[d];
     if (!id) return;
     var b = document.getElementById(id), n = document.getElementById('note'); if (!b) return;
     b.style.outline = '3px solid #222'; b.scrollIntoView({ block: 'center' });
-    if (d !== 'approve' && n) { n.placeholder = d === 'reject' ? 'Write the reason for rejecting, then press Reject.' : 'Write your question, then press Ask a question.'; n.focus(); }
+    if (d !== 'approve' && n) { n.placeholder = d === 'reject' ? 'Write the reason for rejecting, then press Reject.' : d === 'hold' ? 'Write why it is on hold, then press Put on hold.' : 'Write your question, then press Ask a question.'; n.focus(); }
   }
 
   if (!token) { message('Link not valid', 'This approval link is incomplete. Please use the link in your email.'); return; }
