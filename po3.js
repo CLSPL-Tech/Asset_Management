@@ -154,7 +154,7 @@ async function poIndents() {
 function indRows(edit) {
   if (!IN.items.length) return `<tr><td colspan="9" class="mute">No items yet.${edit ? ' Use "+ From item master" or "+ Free line".' : ''}</td></tr>`;
   return IN.items.map((it, i) => edit
-    ? `<tr data-i="${i}"><td>${i + 1}</td><td><input data-f="item_name" value="${esc(it.item_name)}" placeholder="Item">${it.item_code ? `<small class="mute">${esc(it.item_code)}</small>` : ''}</td><td><input data-f="description" value="${esc(it.description)}"></td><td><input data-f="unit" value="${esc(it.unit)}" style="width:64px"></td><td><input data-f="qty" type="number" min="0" step="any" value="${esc(it.qty)}" style="width:80px"></td><td><input data-f="est_rate" type="number" min="0" step="any" value="${esc(it.est_rate)}" style="width:100px"></td><td><input data-f="gst" type="number" min="0" step="any" value="${esc(it.gst)}" style="width:64px"></td><td class="num amt">${poMoney(numv(it.qty) * numv(it.est_rate))}</td><td><button class="btn sec sm" data-del="${i}">&times;</button></td></tr>`
+    ? `<tr data-i="${i}"><td>${i + 1}</td><td><input data-f="item_name" value="${esc(it.item_name)}" placeholder="Item">${it.item_code ? `<small class="mute">${esc(it.item_code)}</small>` : ''}</td><td><input data-f="description" value="${esc(it.description)}"></td><td><input data-f="unit" value="${esc(it.unit)}" style="width:64px"></td><td class="num"><input class="num" data-f="qty" type="number" min="0" step="any" value="${esc(it.qty)}" style="width:80px"></td><td class="num"><input class="num" data-f="est_rate" type="number" min="0" step="any" value="${esc(it.est_rate)}" style="width:100px"></td><td class="num"><input class="num" data-f="gst" type="number" min="0" step="any" value="${esc(it.gst)}" style="width:64px"></td><td class="num amt">${poMoney(numv(it.qty) * numv(it.est_rate))}</td><td><button class="btn sec sm" data-del="${i}">&times;</button></td></tr>`
     : `<tr><td>${i + 1}</td><td><b>${esc(it.item_name)}</b></td><td>${esc(it.description)}</td><td>${esc(it.unit)}</td><td class="num">${esc(numv(it.qty))}</td><td class="num">${poMoney(it.est_rate)}</td><td class="num">${esc(numv(it.gst))}%</td><td class="num">${poMoney(numv(it.qty) * numv(it.est_rate))}</td><td></td></tr>`).join('');
 }
 const indTotal = () => IN.items.reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0);
@@ -202,9 +202,22 @@ async function poIndent(id) {
         <p class="mute">Estimated value (before GST): <b id="intot">${poMoney(indTotal())}</b>${d.budget != null ? ` against a budget of ${poMoney0(d.budget)}` : ''}. Rates here are estimates; the real rates come from quotes or the order.</p><p class="err" id="inover"></p></div>
     </div><div>${trail}${sideBoxes}</div></div>`;
   $('#icr').onclick = () => go('#/po/indents');
+  /* Budget fills itself: the budget still left (yearly budget less committed) for this project and the chosen CAPEX / OPEX, this financial year.
+     It refills when the type changes, unless the person has typed their own figure. */
+  const autoBud = async () => {
+    const t = mval('inexp'), box = $('#inbud'); if (!edit || !t || !box || box.dataset.manual === '1') return;
+    const s = await rpc('po_budget_summary', { p_fy: poFyNow(), p_project: d.project_id });
+    const r = (s.rows || []).find(x => x.project_id === d.project_id && x.et === t);
+    const left = r ? Math.round((pbN(r.budget_year) - pbN(r.committed_year)) * 100) / 100 : 0;
+    if (!$('#inbud') || $('#inbud').dataset.manual === '1') return;
+    box.value = left > 0 ? left : ''; box.title = left > 0 ? 'Filled in: budget left for this project this year. You can change it.' : 'No budget is set for this project and type.'; over();
+  };
   const over = () => { const b = $('#inover'), bud = edit ? mval('inbud') : d.budget; if (b) b.textContent = bud !== '' && bud != null && indTotal() > numv(bud) ? 'The estimated value is above the budget.' : ''; };
   over();
   if (edit) {
+    $('#inbud').oninput = () => { $('#inbud').dataset.manual = '1'; over(); };   // typing your own figure stops the auto-fill
+    $('#inexp').onchange = () => autoBud().catch(() => { });
+    if (!mval('inbud')) autoBud().catch(() => { });
     const fresh = () => { $('#init').innerHTML = indRows(true); $('#intot').textContent = poMoney(indTotal()); over(); };
     view.oninput = e => { const tr = e.target.closest('#init tr[data-i]'); if (tr && e.target.dataset.f) { IN.items[Number(tr.dataset.i)][e.target.dataset.f] = e.target.value; tr.querySelector('.amt').textContent = poMoney(numv(IN.items[Number(tr.dataset.i)].qty) * numv(IN.items[Number(tr.dataset.i)].est_rate)); $('#intot').textContent = poMoney(indTotal()); } if (e.target.id === 'inbud') over(); };
     $('#init').onclick = e => { const b = e.target.closest('[data-del]'); if (b) { IN.items.splice(Number(b.dataset.del), 1); fresh(); } };
@@ -313,7 +326,7 @@ async function poRfqs() {
         onSave: async () => { if (!mval('nri') && !mval('nrp')) throw new Error('Choose an indent or a project.'); go('#/po/rfq/' + await rpc('rfq_create', { p_project: mval('nrp') || null, p_indent: mval('nri') || null })); } });
     } });
 }
-const rfDraftRows = (L = RF.items) => L.length ? L.map((it, i) => `<tr data-i="${i}"><td>${i + 1}</td><td><input data-f="item_name" value="${esc(it.item_name)}"></td><td><input data-f="description" value="${esc(it.description)}"></td><td><input data-f="unit" value="${esc(it.unit)}" style="width:64px"></td><td><input data-f="qty" type="number" min="0" step="any" value="${esc(it.qty)}" style="width:80px"></td><td><input data-f="gst" type="number" min="0" step="any" value="${esc(it.gst)}" style="width:64px"></td><td><button class="btn sec sm" data-del="${i}">&times;</button></td></tr>`).join('')
+const rfDraftRows = (L = RF.items) => L.length ? L.map((it, i) => `<tr data-i="${i}"><td>${i + 1}</td><td><input data-f="item_name" value="${esc(it.item_name)}"></td><td><input data-f="description" value="${esc(it.description)}"></td><td><input data-f="unit" value="${esc(it.unit)}" style="width:64px"></td><td class="num"><input class="num" data-f="qty" type="number" min="0" step="any" value="${esc(it.qty)}" style="width:80px"></td><td class="num"><input class="num" data-f="gst" type="number" min="0" step="any" value="${esc(it.gst)}" style="width:64px"></td><td><button class="btn sec sm" data-del="${i}">&times;</button></td></tr>`).join('')
   : '<tr><td colspan="7" class="mute">No items yet.</td></tr>';
 async function poRfq(id) {
   await poLoad();
