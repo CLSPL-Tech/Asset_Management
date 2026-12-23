@@ -80,18 +80,25 @@ async function poOpexLines(projId, fy, after) {
   await poLoad();
   const proj = PO.projects.find(p => p.id === projId) || {}, can_ = poCan('procurement', 'admin');
   const rows = (await rpc('po_opex_lines_get', { p_project: projId, p_fy: fy })).map(r => ({ ...r, amount: Number(r.amount) || 0 }));
+  const budget = Number(await rpc('po_opex_budget_total', { p_project: projId, p_fy: fy })) || 0;   // the yearly OPEX budget already set
   const sum = k => rows.filter(r => !k || r.kind === k).reduce((n, r) => n + r.amount, 0);
   const section = k => `<h4>${k} cost</h4><div class="tw"><table><tbody>${rows.map((r, i) => r.kind !== k ? '' : `<tr><td>${esc(r.name)}</td><td style="width:180px"><input class="num" type="number" min="0" step="any" data-i="${i}" value="${r.amount || ''}" ${can_ ? '' : 'disabled'}></td></tr>`).join('')}</tbody></table></div>`;
   modal({
     title: `OPEX by expense line, ${proj.name || ''} (FY ${poFyLabel(fy)})`, wide: true, save: 'Save lines', after,
-    body: `<p class="mute" style="margin-top:0">Yearly amount for each expense component, before GST. The project's OPEX budget for the year becomes the total. Orders are not yet tagged to a component, so spend against each line is not shown yet.</p>
+    body: `<p class="mute" style="margin-top:0">${budget > 0 ? 'Divide the yearly OPEX budget between the expense lines, before GST. What is left to assign is shown below. The lines cannot add up to more than the budget.' : 'No OPEX budget is set for this year yet, so the total of the lines you enter becomes the budget.'} Orders are not yet tagged to a component, so spend against each line is not shown yet.</p>
+      <div class="stats"><div class="stat"><b>${budget > 0 ? poMoney0(budget) : 'Not set'}</b><span>OPEX budget for the year</span></div><div class="stat"><b id="oxt"></b><span>Assigned to lines</span></div><div class="stat"><b id="oxl"></b><span id="oxll">Left to assign</span></div></div>
       ${section('Fixed')}${section('Variable')}
-      <p><b>Total OPEX budget: Rs. <span id="oxt"></span></b> <span class="mute">(Fixed <span id="oxf"></span>, Variable <span id="oxv"></span>)</span></p>`,
+      <p class="mute">Fixed <span id="oxf"></span>, Variable <span id="oxv"></span></p>`,
     init: () => {
-      const show = () => { $('#oxt').textContent = poMoney0(sum()); $('#oxf').textContent = poMoney0(sum('Fixed')); $('#oxv').textContent = poMoney0(sum('Variable')); };
+      const show = () => {
+        $('#oxt').textContent = poMoney0(sum()); $('#oxf').textContent = poMoney0(sum('Fixed')); $('#oxv').textContent = poMoney0(sum('Variable'));
+        const left = budget - sum();   // can go negative when the lines are more than the budget
+        $('#oxl').textContent = budget > 0 ? poMoney0(left) : '-'; $('#oxl').style.color = budget > 0 && left < 0 ? '#be123c' : '';
+        $('#oxll').textContent = budget > 0 && left < 0 ? 'Over the budget by ' + poMoney0(-left) : 'Left to assign';
+      };
       show();
       document.querySelectorAll('input[data-i]').forEach(inp => { inp.oninput = () => { rows[Number(inp.dataset.i)].amount = Number(inp.value) || 0; show(); }; });
     },
-    onSave: can_ ? async () => { await rpc('po_opex_lines_save', { p_project: projId, p_fy: fy, p_lines: rows.map(r => ({ component_id: r.component_id, amount: r.amount })) }); toast('OPEX lines saved'); } : null
+    onSave: can_ ? async () => { if (budget > 0 && sum() > budget) throw new Error('The lines add up to Rs. ' + poMoney0(sum()) + ', more than the OPEX budget of Rs. ' + poMoney0(budget) + '. Reduce the lines first.'); await rpc('po_opex_lines_save', { p_project: projId, p_fy: fy, p_lines: rows.map(r => ({ component_id: r.component_id, amount: r.amount })) }); toast('OPEX lines saved'); } : null
   });
 }
