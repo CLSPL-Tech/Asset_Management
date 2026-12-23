@@ -143,7 +143,7 @@ async function poIndents() {
   const newest = {}; (od || []).forEach(x => { if (!newest[x.base_no] || x.amend_no > newest[x.base_no].amend_no) newest[x.base_no] = x; });   // keep only the highest amendment of each order number
   Object.values(newest).forEach(x => { (orders[x.indent_id] || (orders[x.indent_id] = [])).push(x); });
   const ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>';
-  const dl = r => (orders[r.id] || []).map(x => { const nm = x.doc_type + ' ' + x.base_no + (x.amend_no > 0 ? ' A' + x.amend_no : ''); return `<a href="#/po/print/${x.id}" data-dl="1" class="dlic" title="Download ${esc(nm)}" aria-label="Download ${esc(nm)}">${ICON}</a>`; }).join('');
+  const dl = r => (orders[r.id] || []).map(x => { const nm = x.doc_type + ' ' + x.base_no + (x.amend_no > 0 ? ' A' + x.amend_no : ''); return `<a href="#/po/print/${x.id}" data-pdf="${x.id}" data-dl="1" class="dlic" title="Download ${esc(nm)}" aria-label="Download ${esc(nm)}">${ICON}</a>`; }).join('');
   return wfList({ key: 'indent', title: 'Indent', hint: 'A request for something to be bought or done: WRF (work at site) or MIS (finished goods). It is approved first, then sourced (quotes) or ordered directly.', table: 'po_indents', select: '*, po_indent_items(qty,est_rate)',
     open: ['draft', 'submitted', 'approved', 'sourcing'], statuses: ['draft', 'submitted', 'approved', 'sourcing', 'ordered', 'cancelled'], route: '#/po/indent/', newBtn: '+ New indent', empty: 'No indents yet.',
     map: r => ({ ...r, _val: (r.po_indent_items || []).reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0), _n: (r.po_indent_items || []).length }),
@@ -189,7 +189,7 @@ async function poIndent(id) {
   const ords = Object.values(latest);
   const trail = (rq.data || []).length || ords.length ? `<div class="card"><h3 style="margin-top:0">Where this indent stands</h3>
     ${(rq.data || []).map(r => `<div class="trow"><span>Quotes ${esc(r.rfq_no)}</span><span>${wfBadge(r.status)} <a href="#/po/rfq/${r.id}">Open</a></span></div>`).join('')}
-    ${ords.map(x => `<div class="trow"><span><b>${esc(x.doc_type)} ${esc(x.base_no)}</b>${x.amend_no > 0 ? ' A' + x.amend_no : ''}<br><span class="mute">${esc((poVend(x.vendor_id) || {}).name || '')} - ${poMoney0(x.grand_total)}</span></span><span>${poBadge(x.status)} ${perm('procure', 'v') > 0 ? `<a href="#/po/doc/${x.id}">Open</a> ` : ''}${perm('procure', 'v') > 0 || x.status === 'issued' ? `<a href="#/po/print/${x.id}">Download</a>` : ''}</span></div>`).join('')}
+    ${ords.map(x => `<div class="trow"><span><b>${esc(x.doc_type)} ${esc(x.base_no)}</b>${x.amend_no > 0 ? ' A' + x.amend_no : ''}<br><span class="mute">${esc((poVend(x.vendor_id) || {}).name || '')} - ${poMoney0(x.grand_total)}</span></span><span>${poBadge(x.status)} ${perm('procure', 'v') > 0 ? `<a href="#/po/doc/${x.id}">Open</a> ` : ''}${perm('procure', 'v') > 0 || x.status === 'issued' ? `<a href="#/po/print/${x.id}" data-pdf="${x.id}">Download</a>` : ''}</span></div>`).join('')}
     ${!ords.length ? '<p class="mute">No order has been raised yet.</p>' : ''}</div>` : '';
   view.innerHTML = `<p class="crumbs"><a id="icr">Indents</a> / ${esc(d.indent_no)}</p>${pageHead(`${esc(d.indent_no)} ${wfBadge(d.status)}`, acts.join(''))}
     ${d.status === 'cancelled' ? '<p class="err">Cancelled.</p>' : wfStepper(steps, d.status)}

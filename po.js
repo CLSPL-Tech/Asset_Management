@@ -152,19 +152,55 @@ async function poPrintCtx(d) {
   }
   return { project, vendor, terms, prevItems };
 }
+/* A role without Procure access (an indent-only requester) may use only the FINAL order, and only from an indent they may see. */
+async function poPrintAllowed(d) {
+  if (perm('procure', 'v') > 0) return true;
+  if (d.status !== 'issued' || !d.indent_id) return false;
+  const { data: ind } = await sb.from('po_indents').select('id,requested_by').eq('id', d.indent_id).maybeSingle();
+  return !!ind && (perm('indent', 'v') === 2 || ind.requested_by === S.profile.id);
+}
+/* Direct PDF download: draws the same sheet off-screen and saves it as a file, with no page change and no print window. */
+const PDF_LIB = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+function poLoadPdfLib() {
+  if (window.html2pdf) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = PDF_LIB; s.onload = res; s.onerror = () => rej(new Error('Could not load the PDF tool. Check the internet connection and try again.'));
+    document.head.appendChild(s);
+  });
+}
+async function poPdf(id, el) {
+  if (el) el.style.opacity = '.4';
+  let box;
+  try {
+    const { data: d, error } = await sb.from('po_documents').select('*').eq('id', id).maybeSingle();
+    if (error) throw error;
+    if (!d) throw new Error('Document not found.');
+    if (!(await poPrintAllowed(d))) throw new Error('This order is not available to your role.');
+    const { data: items } = await sb.from('po_doc_items').select('*').eq('document_id', id).order('line_no');
+    const ctx = await poPrintCtx(d);
+    await poLoadPdfLib();
+    box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff';
+    box.innerHTML = poDocHtml(d, items || [], ctx);
+    document.body.appendChild(box);
+    const name = (d.base_no + (d.amend_no > 0 ? '_A' + d.amend_no : '')).replace(/[^\w.-]+/g, '_') + '.pdf';
+    await window.html2pdf().set({ margin: [8, 6, 8, 6], filename: name, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' } }).from(box).save();
+  } catch (e) { fail(e); }
+  finally { if (box) box.remove(); if (el) el.style.opacity = ''; }
+}
+/* any link marked data-pdf downloads the PDF instead of navigating */
+document.addEventListener('click', e => {
+  const a = e.target.closest('a[data-pdf]');
+  if (!a) return;
+  e.preventDefault();
+  poPdf(a.dataset.pdf, a);
+});
 async function poPrint(id) {
   const { data: d, error } = await sb.from('po_documents').select('*').eq('id', id).maybeSingle();
   if (error) throw error; if (!d) { view.innerHTML = '<div class="card">Document not found.</div>'; return; }
-  /* A role without Procure access (an indent-only requester) may print only the FINAL order, and only from an indent they may see. */
   const viaIndent = perm('procure', 'v') === 0;
-  if (viaIndent) {
-    let ok = d.status === 'issued' && !!d.indent_id;
-    if (ok) {
-      const { data: ind } = await sb.from('po_indents').select('id,requested_by').eq('id', d.indent_id).maybeSingle();
-      ok = !!ind && (perm('indent', 'v') === 2 || ind.requested_by === S.profile.id);
-    }
-    if (!ok) { view.innerHTML = '<div class="card">This order is not available to your role. You can print an order once it is issued, from the indent it was raised for.</div>'; return; }
-  }
+  if (!(await poPrintAllowed(d))) { view.innerHTML = '<div class="card">This order is not available to your role. You can print an order once it is issued, from the indent it was raised for.</div>'; return; }
   const { data: items } = await sb.from('po_doc_items').select('*').eq('document_id', id).order('line_no');
   const ctx = await poPrintCtx(d);
   view.innerHTML = `<div class="ph noprint"><h2>${esc(d.doc_type)} ${esc(docNo(d))} ${poBadge(d.status)}</h2><div class="pa"><button class="btn sec" id="pback">&larr; Back</button><button class="btn" id="pprint">Print / Save as PDF</button></div></div>
