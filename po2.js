@@ -404,7 +404,7 @@ function poParseRows(cfg, raw) {
 
 
 /* ---------- Budget (per project, CAPEX and OPEX, financial year April to March) ---------- */
-const PB = { fy: null, proj: '', basis: 'ytd' };
+const PB = { fy: null, proj: '', basis: 'ytd', tab: 'all' };
 const PB_MONTHS = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
 const poFyNow = () => { const d = new Date(); return d.getFullYear() - (d.getMonth() < 3 ? 1 : 0); };
 const poFyLabel = fy => fy + '-' + String(fy + 1).slice(2);
@@ -424,13 +424,16 @@ async function poBudget() {
   view.innerHTML = pageHead('Budget', proc ? '<button class="btn" id="bset">+ Set budget</button>' : '') + `<div class="card"><div class="filters">
     <button class="btn sec sm" id="bfp">&larr;</button> <b id="bfy"></b> <button class="btn sec sm" id="bfn">&rarr;</button>
     <select id="bpr"><option value="">All projects</option>${PO.projects.filter(p => p.active).map(p => `<option value="${p.id}" ${PB.proj === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-    <div class="seg" id="bbs"><button data-b="month">This month</button><button data-b="ytd">Year to date</button><button data-b="year">Full year</button></div></div></div><div id="bres"><p class="mute">Loading...</p></div>`;
+    <div class="seg" id="btab"><button data-t="all">Overview</button><button data-t="capex">CAPEX</button><button data-t="opex">OPEX</button></div> <div class="seg" id="bbs"><button data-b="month">This month</button><button data-b="ytd">Year to date</button><button data-b="year">Full year</button></div></div></div><div id="bres"><p class="mute">Loading...</p></div>`;
   const load = async () => {
     $('#bfy').textContent = 'FY ' + poFyLabel(PB.fy) + ' (April ' + PB.fy + ' to March ' + (PB.fy + 1) + ')';
     $('#bbs').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.b === PB.basis));
     const b = await rpc('po_budget_summary', { p_fy: PB.fy, p_project: PB.proj || null });
     let tr = null; try { tr = await rpc('po_budget_trend', { p_fy: PB.fy, p_project: PB.proj || null }); } catch (e) { tr = null; }
     if (!$('#bres')) return;   // you moved to another page before this finished loading
+    $('#btab').querySelectorAll('button').forEach(x => x.classList.toggle('on', x.dataset.t === PB.tab));
+    $('#bbs').style.display = PB.tab === 'all' ? '' : 'none';   // This month / Year to date / Full year only applies to the overview
+    if (PB.tab !== 'all') { await poBudgetLineTab(PB.tab, b, load); return; }
     PB.tr = tr;
     const k = PB.basis === 'month' ? 'mtd' : PB.basis === 'ytd' ? 'ytd' : 'year';
     const lbl = PB.basis === 'month' ? (b.current ? 'this month' : 'no current month in this year') : PB.basis === 'ytd' ? 'to date' : 'full year';
@@ -454,6 +457,7 @@ async function poBudget() {
   $('#bfp').onclick = () => { PB.fy--; load().catch(fail); };
   $('#bfn').onclick = () => { PB.fy++; load().catch(fail); };
   $('#bpr').onchange = e => { PB.proj = e.target.value; load().catch(fail); };
+  $('#btab').onclick = e => { const x = e.target.closest('[data-t]'); if (x) { PB.tab = x.dataset.t; load().catch(fail); } };
   $('#bbs').onclick = e => { const x = e.target.closest('[data-b]'); if (x) { PB.basis = x.dataset.b; load().catch(fail); } };
   if ($('#bset')) $('#bset').onclick = () => poBudgetEdit(PB.proj || '', 'CAPEX', load);
   await load();

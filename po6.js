@@ -102,3 +102,52 @@ async function poOpexLines(projId, fy, after) {
     onSave: can_ ? async () => { if (budget > 0 && sum() > budget) throw new Error('The lines add up to Rs. ' + poMoney0(sum()) + ', more than the OPEX budget of Rs. ' + poMoney0(budget) + '. Reduce the lines first.'); await rpc('po_opex_lines_save', { p_project: projId, p_fy: fy, p_lines: rows.map(r => ({ component_id: r.component_id, amount: r.amount })) }); toast('OPEX lines saved'); } : null
   });
 }
+
+/* ---------- Budget page tabs: CAPEX and OPEX by line item, with charts ---------- */
+/* kind is 'capex' or 'opex'; b is the budget summary the page already loaded; reload redraws the page after a lines window is saved.
+   Each chart is built from a plain array: group the rows into a Map, turn it into an array, sort it, cut it to the top few, then pass it to hbars() / donut(). */
+const pbSum = (arr, f) => arr.reduce((n, x) => n + (Number(f(x)) || 0), 0);
+function pbGroup(rows, keyOf, init, add) {   // group an array by a key into [{...}] using a Map
+  const m = new Map();
+  rows.forEach(r => { const k = keyOf(r); if (!m.has(k)) m.set(k, init(r)); add(m.get(k), r); });
+  return [...m.values()];
+}
+async function poBudgetLineTab(kind, b, reload) {
+  const box = $('#bres'), fy = PB.fy, can_ = poCan('procurement', 'admin');
+  const scope = PB.proj ? ' for this project' : ' across all projects';
+  if (kind === 'capex') {
+    const rows = ((await rpc('po_capex_all', { p_fy: fy, p_project: PB.proj || null })) || []).map(r => ({ ...r, qty: Number(r.qty) || 0, amount: Number(r.amount) || 0, committed: Number(r.committed) || 0 }));
+    if (!$('#bres')) return;
+    if (!rows.length) { box.innerHTML = `<div class="card"><h3 style="margin-top:0">CAPEX by line item</h3><p class="mute">No CAPEX lines are set${scope} for FY ${esc(poFyLabel(fy))}. On the Overview tab, press Lines next to a project's CAPEX budget to add the items planned.</p></div>`; return; }
+    const bud = pbSum(rows, r => r.amount), com = pbSum(rows, r => r.committed);
+    const items = pbGroup(rows, r => r.item_name.toLowerCase(), r => ({ name: r.item_name, bud: 0, com: 0 }), (o, r) => { o.bud += r.amount; o.com += r.committed; }).sort((x, y) => y.bud - x.bud);
+    const projs = pbGroup(rows, r => r.project_id, r => ({ id: r.project_id, name: r.project, bud: 0, com: 0 }), (o, r) => { o.bud += r.amount; o.com += r.committed; }).sort((x, y) => y.bud - x.bud);
+    const top = items.slice(0, 12);
+    const pie = projs.slice(0, 7).map((p, i) => [p.name, p.bud, PALETTE[i % PALETTE.length]]);
+    if (projs.length > 7) pie.push(['Other projects', pbSum(projs.slice(7), p => p.bud), C_GREY]);
+    box.innerHTML = `<div class="stats"><div class="stat"><b>${poShort(bud)}</b><span>CAPEX budget on lines</span></div><div class="stat"><b>${poShort(com)}</b><span>Committed on these items</span></div><div class="stat"><b>${poShort(bud - com)}</b><span>Left</span></div><div class="stat"><b>${rows.length}</b><span>Line items</span></div></div>
+      <div class="dgrid"><div class="card"><h3 style="margin-top:0">Budget and committed, by item${items.length > top.length ? ' (top ' + top.length + ')' : ''}</h3>${hbars(top.map(o => ({ label: o.name, segs: [[Math.min(o.com, o.bud), o.com > o.bud ? C_BAD : C_OK, 'Committed'], [Math.max(0, o.bud - o.com), C_GREY, 'Left']], note: poShort(o.bud) })))}<p class="mute">Bar is the item budget. Red means committed is more than the budget.</p></div>
+      <div class="card"><h3 style="margin-top:0">Budget share, by project</h3>${donut(pie, poShort(bud), 'budget', poShort)}</div></div>
+      <div class="card"><h3 style="margin-top:0">CAPEX lines, FY ${esc(poFyLabel(fy))}</h3><div class="tw"><table><thead><tr><th>Project</th><th>Item</th><th class="num">Qty</th><th class="num">Budget</th><th class="num">Committed</th><th class="num">Left</th><th class="num">Used</th><th></th></tr></thead><tbody>${rows.map(r => { const left = r.amount - r.committed, used = r.amount > 0 ? Math.round(100 * r.committed / r.amount) : 0;
+        return `<tr><td>${esc(r.project)}</td><td>${esc(r.item_name)}</td><td class="num">${r.qty}</td><td class="num">${poMoney0(r.amount)}</td><td class="num">${poMoney0(r.committed)}</td><td class="num${left < 0 ? ' err' : ''}">${poMoney0(left)}</td><td class="num"><span${pbCls(used, r.amount > 0)}>${r.amount > 0 ? used + '%' : '-'}</span></td><td>${can_ ? `<button class="btn sec sm" data-bl="${r.project_id}">Edit lines</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
+        <p class="mute">Committed is the latest issued CAPEX orders that name the item, before GST, dated inside the year.</p></div>`;
+    box.querySelectorAll('[data-bl]').forEach(x => x.onclick = () => poCapexLines(x.dataset.bl, fy, reload).catch(fail));
+    return;
+  }
+  /* OPEX */
+  const rows = ((await rpc('po_opex_all', { p_fy: fy, p_project: PB.proj || null })) || []).map(r => ({ ...r, amount: Number(r.amount) || 0 }));
+  if (!$('#bres')) return;
+  const budget = pbSum((b.rows || []).filter(r => r.et === 'OPEX'), r => r.budget_year);   // the yearly OPEX budget already set, from the summary the page loaded
+  if (!rows.length) { box.innerHTML = `<div class="card"><h3 style="margin-top:0">OPEX by expense line</h3><p class="mute">No OPEX lines are set${scope} for FY ${esc(poFyLabel(fy))}${budget > 0 ? '. The OPEX budget is ' + poShort(budget) + '; divide it between the expense lines with Lines on the Overview tab.' : '. Set the OPEX budget first, then divide it with Lines on the Overview tab.'}</p></div>`; return; }
+  const asg = pbSum(rows, r => r.amount), fixed = pbSum(rows.filter(r => r.kind === 'Fixed'), r => r.amount), vari = asg - fixed;
+  const comps = pbGroup(rows, r => r.component, r => ({ name: r.component, kind: r.kind, amt: 0 }), (o, r) => { o.amt += r.amount; }).sort((x, y) => y.amt - x.amt);
+  const projs = pbGroup(rows, r => r.project_id, r => ({ id: r.project_id, name: r.project, asg: 0 }), (o, r) => { o.asg += r.amount; }).sort((x, y) => y.asg - x.asg);
+  const bud = new Map((b.rows || []).filter(r => r.et === 'OPEX').map(r => [r.project_id, Number(r.budget_year) || 0]));   // project id to its yearly OPEX budget
+  box.innerHTML = `<div class="stats"><div class="stat"><b>${budget > 0 ? poShort(budget) : 'Not set'}</b><span>OPEX budget for the year</span></div><div class="stat"><b>${poShort(asg)}</b><span>Assigned to lines</span></div><div class="stat"><b>${budget > 0 ? poShort(budget - asg) : '-'}</b><span>${budget > 0 && budget - asg < 0 ? 'Over the budget' : 'Left to assign'}</span></div><div class="stat"><b>${comps.length}</b><span>Expense lines in use</span></div></div>
+    <div class="dgrid"><div class="card"><h3 style="margin-top:0">Assigned, by expense line${comps.length > 12 ? ' (top 12)' : ''}</h3>${hbars(comps.slice(0, 12).map(o => ({ label: o.name, segs: [[o.amt, o.kind === 'Fixed' ? C_BLUE : C_PUR, o.kind]], note: poShort(o.amt) })))}<p class="mute">Orange is a fixed cost, purple a variable cost.</p></div>
+    <div><div class="card"><h3 style="margin-top:0">Fixed and variable cost</h3>${donut([['Fixed', fixed, C_BLUE], ['Variable', vari, C_PUR]], poShort(asg), 'assigned', poShort)}</div>
+    <div class="card"><h3 style="margin-top:0">Budget assigned, by project</h3>${hbars(projs.slice(0, 8).map(p => { const t = bud.get(p.id) || 0; return { label: p.name, segs: [[Math.min(p.asg, t || p.asg), p.asg > t && t > 0 ? C_BAD : C_OK, 'Assigned'], [Math.max(0, t - p.asg), C_GREY, 'Left to assign']], note: t ? poShort(t) : 'no budget' }; }))}</div></div></div>
+    <div class="card"><h3 style="margin-top:0">OPEX lines, FY ${esc(poFyLabel(fy))}</h3><div class="tw"><table><thead><tr><th>Project</th><th>Expense line</th><th>Kind</th><th class="num">Amount</th><th class="num">Share of assigned</th><th></th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.project)}</td><td>${esc(r.component)}</td><td>${esc(r.kind)}</td><td class="num">${poMoney0(r.amount)}</td><td class="num">${asg ? Math.round(100 * r.amount / asg) + '%' : '-'}</td><td>${can_ ? `<button class="btn sec sm" data-bo="${r.project_id}">Edit lines</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      <p class="mute">Orders are not yet tagged to an expense line, so spend against each line is not shown yet.</p></div>`;
+  box.querySelectorAll('[data-bo]').forEach(x => x.onclick = () => poOpexLines(x.dataset.bo, fy, reload).catch(fail));
+}
