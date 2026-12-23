@@ -19,6 +19,9 @@ const rs = (n: unknown) => 'Rs. ' + Number(n || 0).toLocaleString('en-IN', { max
 const esc = (v: unknown) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const dt = (d: unknown) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || '')); return m ? `${m[3]}-${m[2]}-${m[1]}` : String(d || ''); };
 const num = (n: unknown) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+// An amount of 0 (or empty) means nobody has estimated it yet, so say that instead of showing a misleading "0".
+const NOT_EST = 'Not estimated';
+const amt = (n: unknown) => (Number(n || 0) ? rs(n) : NOT_EST);
 
 type Pack = { title: string; facts: [string, string][]; cols?: string[]; rows?: string[][]; totals?: [string, string][]; notes?: [string, string][] };
 
@@ -32,9 +35,9 @@ export async function buildPack(admin: any, step: string, id: string): Promise<P
   if (step === 'indent') {
     const d = await one('po_indents'); if (!d) return null;
     const it = await many('po_indent_items', 'indent_id', 'line_no'); const pr = await nameOf('po_projects', d.project_id);
-    let tot = 0; const rows = it.map((x: any) => { const a = Number(x.qty || 0) * Number(x.est_rate || 0); tot += a; return [String(x.line_no ?? ''), x.item_name + (x.description ? ' - ' + x.description : ''), x.unit || '', num(x.qty), num(x.est_rate), num(x.gst), num(a)]; });
+    let tot = 0; const rows = it.map((x: any) => { const a = Number(x.qty || 0) * Number(x.est_rate || 0); tot += a; return [String(x.line_no ?? ''), x.item_name + (x.description ? ' - ' + x.description : ''), x.unit || '', num(x.qty), Number(x.est_rate || 0) ? num(x.est_rate) : NOT_EST, num(x.gst), a ? num(a) : '-']; });
     return { title: 'Indent ' + d.indent_no, facts: keep([['Indent', d.indent_no], ['Title', d.title], ['Project', pr && pr.name], ['Type', d.indent_type], ['Expense type', d.expense_type], ['Needed by', dt(d.needed_by)], ['Requested by', d.requested_by_name], ['Budget', d.budget ? 'Rs. ' + num(d.budget) : '']]),
-      cols: ['#', 'Item', 'Unit', 'Qty', 'Est. rate', 'GST %', 'Amount'], rows, totals: [['Estimated total (before GST)', 'Rs. ' + num(tot)]], notes: keep([['Notes', d.notes]]) };
+      cols: ['#', 'Item', 'Unit', 'Qty', 'Est. rate', 'GST %', 'Amount'], rows, totals: [['Estimated total (before GST)', tot ? 'Rs. ' + num(tot) : NOT_EST]], notes: keep([['Notes', d.notes]]) };
   }
   if (step === 'po') {
     const d = await one('po_documents'); if (!d) return null;
@@ -102,6 +105,48 @@ export function emailHtml(o: { name: string; by: string; label: string; title: s
     <p style="font-size:12px;color:#6b6b6b;margin-top:14px">Each button opens your private page, where you confirm the decision. No login is needed. The link is personal to you and works for 7 days. Please do not forward this email.</p></div>`;
 }
 
+// ---------- query raised / query answered ----------
+// A query is a note from an approver to the requester; the answer goes back to that approver. The database trigger on
+// po_request_actions calls this with the action row id; appr_prepare_note() works out who gets the mail and why.
+const ROUTES: Record<string, string> = { indent: 'indent', rfq: 'rfq', doc: 'doc', po: 'doc', wo: 'doc', receipt: 'receipt', invoice: 'invoice', install: 'install', discard: 'discard', mto: 'mto' };
+
+// deno-lint-ignore no-explicit-any
+async function sendNote(admin: any, actId: number) {
+  const prep = await admin.rpc('appr_prepare_note', { p_act: actId });
+  if (prep.error) return out({ ok: false, error: prep.error.message });
+  const c = prep.data;
+  if (!c || c.skip || !c.configured) return out({ ok: true, skipped: true, reason: c && (c.skip || 'email not set up') });
+  if (!c.to_email || !okMail(c.to_email)) return out({ ok: true, skipped: true, reason: 'no email address' });
+  const pw = await admin.rpc('email_secret', { p_which: c.mode });
+  if (pw.error || !pw.data) return out({ ok: false, error: 'The app password could not be read.' });
+  const tr = nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: c.from_addr, pass: pw.data } });
+  const r = c.req, test = c.mode === 'test', isReply = c.kind === 'reply';
+  const label = r.step_label || 'Request';
+  const testNote = test ? `TEST MODE. In Live mode this message would go to ${c.to_name} <${c.to_email}>.` : '';
+  // the approver (who asked the question) gets the whole order again and the three buttons; the requester gets a link into the app
+  const approveLink = c.token ? c.base + 'approve.html?t=' + c.token : '';
+  const appLink = c.base + (ROUTES[c.entity] && c.entity_id ? '#/po/' + ROUTES[c.entity] + '/' + c.entity_id : '#/po/inbox');
+  let pack: Pack | null = null;
+  if (isReply) { const rq = await admin.from('po_requests').select('step,entity_id').eq('id', c.request_id).maybeSingle(); try { pack = await buildPack(admin, rq.data ? rq.data.step : '', rq.data ? rq.data.entity_id : ''); } catch (_) { pack = null; } }
+  const head = isReply ? `${c.actor} has answered your query.` : `${c.actor} has a question on your request before approving it.`;
+  const subject = (test ? '[TEST] ' : '') + (isReply ? 'Query answered: ' : 'Query on your request: ') + label + ' - ' + (r.title || '');
+  const btn = (t: string, bg: string, u: string) => `<a href="${esc(u)}" style="display:inline-block;padding:11px 26px;margin:0 8px 8px 0;background:${bg};color:#ffffff;text-decoration:none;border-radius:6px;font-weight:bold;font-size:14px">${esc(t)}</a>`;
+  const box = (t: string, who: string, n: string) => `<div style="margin:12px 0;padding:10px 12px;background:#f6efe3;border-left:4px solid #b4532a"><div style="font-size:12px;color:#6b6b6b">${esc(t)} (${esc(who)})</div><div style="font-size:14px;margin-top:4px;white-space:pre-wrap">${esc(n)}</div></div>`;
+  const html = `<div style="font-family:Arial,Helvetica,sans-serif;color:#222;max-width:720px;margin:auto;padding:16px">${testNote ? `<p style="background:#fff3cd;padding:8px">${esc(testNote)}</p>` : ''}
+    <p>Dear ${esc(c.to_name)},</p><p>${esc(head)}</p>
+    <p style="margin:0"><b>${esc(label)}</b>: ${esc(r.title || '')}<br>${r.project ? 'Project: ' + esc(r.project) + '<br>' : ''}Amount: <b>${esc(amt(r.amount))}</b></p>
+    ${isReply && c.query_note ? box('Your question', c.query_by || 'you', c.query_note) : ''}${box(isReply ? 'Answer' : 'Question', c.actor, c.note)}
+    ${isReply ? (pack ? packHtml(pack) : '') + `<hr style="border:0;border-top:1px solid #e7e0d6;margin:22px 0 14px"><p style="margin:0 0 10px"><b>Your decision</b></p>${btn('Approve', '#15803d', approveLink + '&do=approve')}${btn('Reject', '#b3261e', approveLink + '&do=reject')}${btn('Ask a question', '#6b6b6b', approveLink + '&do=query')}<p style="font-size:12px;color:#6b6b6b;margin-top:14px">Each button opens your private page, where you confirm the decision. No login is needed. The link is personal to you and works for 7 days. Please do not forward this email.</p>`
+      : `<p style="margin-top:18px">${btn('Open the request', '#b4532a', appLink)}</p><p style="font-size:12px;color:#6b6b6b">Opening the request needs your login. Use Reply to query on the approval card to answer.</p>`}</div>`;
+  const text = (testNote ? testNote + '\n\n' : '') + `Dear ${c.to_name},\n\n${head}\n\n${label}: ${r.title || ''}\n${r.project ? 'Project: ' + r.project + '\n' : ''}Amount: ${amt(r.amount)}\n\n`
+    + (isReply && c.query_note ? `Your question (${c.query_by || 'you'}): ${c.query_note}\n` : '') + `${isReply ? 'Answer' : 'Question'} (${c.actor}): ${c.note}\n`
+    + (isReply ? (pack ? packText(pack) + '\n' : '') + `\nTo approve, reject or ask again (no login needed, link works for 7 days, please do not forward):\n${approveLink}\n` : `\nOpen the request in the app (login needed):\n${appLink}\n`);
+  try {
+    await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : c.to_email, replyTo: c.from_addr, subject, text, html });
+    return out({ ok: true, mode: c.mode, sent: [c.to_name] });
+  } catch (e) { return out({ ok: false, error: String((e as Error).message || e).slice(0, 200) }); }
+}
+
 Deno.serve(async (req) => {
   try {
     if (req.method !== 'POST') return out({ ok: false, error: 'POST only.' }, 405);
@@ -110,6 +155,7 @@ Deno.serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const chk = await admin.rpc('appr_hook_ok', { p_secret: req.headers.get('x-hook-secret') ?? '' });
     if (chk.error || chk.data !== true) return out({ ok: false, error: 'Not allowed.' }, 401);
+    if (body.action === 'note' && body.act) return await sendNote(admin, Number(body.act));
     if (body.action !== 'notify' || !body.req) return out({ ok: false, error: 'Unknown action.' }, 400);
 
     const prep = await admin.rpc('appr_prepare', { p_req: body.req });
@@ -127,11 +173,11 @@ Deno.serve(async (req) => {
       if (!a.email || !okMail(a.email)) { failed.push({ name: a.name, reason: 'no email address' }); continue; }
       const link = c.base + 'approve.html?t=' + a.token;
       const text = (test ? `TEST MODE. In Live mode this message would go to ${a.name} <${a.email}>.\n\n` : '')
-        + `Dear ${a.name},\n\n${r.by || 'A colleague'} has sent a request for your approval.\n\n${r.step_label || 'Request'}: ${r.title || ''}\n${r.project ? 'Project: ' + r.project + '\n' : ''}Amount: ${rs(r.amount)}\nApproval level: ${r.level} of ${r.levels}\n\nOpen this private link to approve, reject, or ask a question. No login is needed:\n${link}\n\nThe link is personal to you and works for 7 days. Please do not forward this email.\n\nThank you.`;
+        + `Dear ${a.name},\n\n${r.by || 'A colleague'} has sent a request for your approval.\n\n${r.step_label || 'Request'}: ${r.title || ''}\n${r.project ? 'Project: ' + r.project + '\n' : ''}Amount: ${amt(r.amount)}\nApproval level: ${r.level} of ${r.levels}\n\nOpen this private link to approve, reject, or ask a question. No login is needed:\n${link}\n\nThe link is personal to you and works for 7 days. Please do not forward this email.\n\nThank you.`;
       try {
         await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : a.email, replyTo: c.from_addr, subject: (test ? '[TEST] ' : '') + 'Approval needed: ' + (r.step_label || 'Request') + ' - ' + (r.title || ''),
           text: pack ? text.replace('\n\nOpen this private link', packText(pack) + '\n\nOpen this private link') : text,
-          html: emailHtml({ name: a.name, by: r.by, label: r.step_label || 'Request', title: r.title || '', project: r.project || '', amount: rs(r.amount), level: r.level + ' of ' + r.levels, link, pack, test: test ? `TEST MODE. In Live mode this message would go to ${a.name} <${a.email}>.` : '' }) });
+          html: emailHtml({ name: a.name, by: r.by, label: r.step_label || 'Request', title: r.title || '', project: r.project || '', amount: amt(r.amount), level: r.level + ' of ' + r.levels, link, pack, test: test ? `TEST MODE. In Live mode this message would go to ${a.name} <${a.email}>.` : '' }) });
         sent.push(a.name);
       } catch (e) { failed.push({ name: a.name, reason: String((e as Error).message || e).slice(0, 200) }); }
     }

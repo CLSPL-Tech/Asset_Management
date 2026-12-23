@@ -60,7 +60,7 @@
       '<div class="card"><div class="kv"><span class="mute">Request</span><b>' + esc(D.title) + '</b>' +
       (D.project ? '<span class="mute">Project</span><span>' + esc(D.project) + '</span>' : '') +
       '<span class="mute">Requested by</span><span>' + esc(D.by) + '</span>' +
-      '<span class="mute">Amount</span><span class="big">' + esc(money(D.amount)) + '</span>' +
+      '<span class="mute">Amount</span><span class="big">' + esc(parseFloat(D.amount) ? money(D.amount) : 'Not estimated') + '</span>' +
       '<span class="mute">Your level</span><span>' + esc(D.level) + ' of ' + esc(D.levels) + '</span></div>' +
       (hist ? '<p class="mute" style="margin:12px 0 0">So far</p><ul>' + hist + '</ul>' : '') +
       '<p class="mute" style="margin-bottom:0">Need more detail? <a href="' + esc(appLink()) + '" target="_blank" rel="noopener">Open it in the app</a> (login needed).</p></div>' +
