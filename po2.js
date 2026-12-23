@@ -183,13 +183,14 @@ async function poDash() {
       safe(sb.from('po_rfqs').select('id,rfq_no,title,due_date,status').in('status', ['draft', 'open']).lt('due_date', today).order('due_date').then(x => x.data || []), []),
       poCan('admin') ? safe(rpc('po_data_check'), null) : null]);
     PDASH.tr = tr;
+    const sv = await safe(rpc('po_savings', { p_project: PDASH.proj || null }), null);
     const ex = await rpc('po_dash_expense', { p_from: PDASH.from || null, p_to: PDASH.to || null, p_vendor: PDASH.vend || null, p_project: PDASH.proj || null });
     const tiles = [['quotation', 'Quotation', '#/po/rfqs'], ['order_pending', 'Order pending', '#/po/indents'], ['order_approval', 'Order approval pending', '#/po/docs', 'submitted'], ['cert_pending', 'Payment certificate pending', '#/po/invoices'],
       ['pay_pending', 'Payment pending', '#/po/invoices'], ['delivery_pending', 'Delivery pending', '#/po/receipts'], ['install_pending', 'Installation pending', '#/po/installs']];
     const ctx = { bs, tr, ds, ib, rd, r, dc };
     const cx = [['CAPEX', Number(ds.capex), '#B5532D'], ['OPEX', Number(ds.opex), '#111111'], ...(Number(ds.other_exp) ? [['Not set', Number(ds.other_exp), '#9a8f7d']] : [])];
     if (!$('#dres')) return;   // you moved to another page before this finished loading
-    $('#dres').innerHTML = `${poBannerHtml(ctx)}${poKpiHtml(ctx)}<div class="dgrid"><div><div class="card" id="dtrend">${poTrendHtml(tr, PDASH.tt)}</div>${poHealthHtml(bs)}</div><div>${poAttnHtml(ctx)}</div></div><div class="dacc">
+    $('#dres').innerHTML = `${poBannerHtml(ctx)}${poKpiHtml(ctx)}${poSavedHtml(sv)}<div class="dgrid"><div><div class="card" id="dtrend">${poTrendHtml(tr, PDASH.tt)}</div>${poHealthHtml(bs)}</div><div>${poAttnHtml(ctx)}</div></div><div class="dacc">
       ${poBudgetCard(bs) ? dAcc('Budget by project', 'Budget, committed and used per project', poBudgetCard(bs)) : ''}
       ${dAcc('Spend overview', `${poShort(r.spend)} total &middot; ${r.docs} documents &middot; ${r.vendors} vendors &middot; ${r.projects} projects`, `<div class="stats"><div class="stat"><b>${poShort(r.spend)}</b><span>Total spend</span></div><div class="stat"><b>${r.docs}</b><span>Documents</span></div><div class="stat"><b>${r.vendors}</b><span>Vendors</span></div><div class="stat"><b>${r.projects}</b><span>Projects</span></div><div class="stat"><b>${r.concentration}%</b><span>Top 5 vendor share</span></div>
         <div class="stat clk" id="dd"><b>${r.drafts}</b><span>Drafts</span></div><div class="stat clk" id="da"><b>${r.awaiting_issue}</b><span>Approved, to issue</span></div></div>
@@ -217,11 +218,11 @@ const PMS = {
     fields: [['name', 'Name', 'text', 1], ['code', 'Vendor ID'], ['payment_terms', 'Payment terms'], ['gstin', 'GSTIN (NA if none)'], ['pan', 'PAN'], ['state', 'State'], ['contact', 'Contact person'], ['phone', 'Phone'], ['email', 'Email'], ['address', 'Address', 'area']],
     map: { code: ['vendor code', 'code'], name: ['vendor name', 'name'], state: ['state'], gstin: ['gst number', 'gstin', 'gst no'], contact: ['contact person', 'contact'], phone: ['phone', 'mobile'], email: ['mail id', 'email'], address: ['full address', 'address'], pan: ['pan no', 'pan'] }, req: ['name'] },
   items: { title: 'Items', table: 'po_items', list: () => PO.items.map(i => ({ ...i, asset_count: S.mods.asset && PO.itemCounts ? (PO.itemCounts[String(i.name).toLowerCase()] || 0) : '', asset_label: i.is_asset ? (((S.allCats || []).find(c => c.id === i.asset_category_id) || {}).name || 'Asset') + (i.movable === false ? ' (fixed)' : '') : '' })), cols: [['code', 'Code'], ['name', 'Name'], ['category', 'Category'], ['asset_label', 'Asset type'], ['asset_count', 'Assets'], ['size', 'Size'], ['make', 'Make'], ['warranty', 'Warranty'], ['hsn', 'HSN/SAC'], ['unit', 'Unit'], ['gst', 'GST %']], conflict: 'code',
-    fields: [['code', 'Item code', 'text', 1], ['name', 'Name', 'text', 1], ['category', 'Category'], ['size', 'Size'], ['make', 'Make / brand'], ['warranty', 'Warranty (for example 1 year)'], ['hsn', 'HSN / SAC'], ['unit', 'Unit'], ['gst', 'GST %', 'number'], ['specification', 'Specification', 'area'], ['description', 'Description', 'area']],
-    map: { code: ['item code', 'code'], category: ['gift items', 'category'], name: ['item name', 'name'], description: ['item description', 'description'], hsn: ['hsn/sac', 'hsn', 'hsn code'], unit: ['unit', 'uom'], gst: ['gst', 'gst %', 'gst%'], size: ['size'], make: ['make', 'brand'], warranty: ['warranty'], specification: ['specification', 'specs', 'spec'] }, req: ['code', 'name'] },
+    fields: [['code', 'Item code'], ['name', 'Name', 'text', 1], ['category', 'Category'], ['size', 'Size'], ['make', 'Make / brand'], ['warranty', 'Warranty (for example 1 year)'], ['hsn', 'HSN / SAC'], ['unit', 'Unit'], ['gst', 'GST %', 'number'], ['specification', 'Specification', 'area'], ['description', 'Description', 'area']],
+    map: { code: ['item code', 'code'], category: ['gift items', 'category'], name: ['item name', 'name'], description: ['item description', 'description'], hsn: ['hsn/sac', 'hsn', 'hsn code'], unit: ['unit', 'uom'], gst: ['gst', 'gst %', 'gst%'], size: ['size'], make: ['make', 'brand'], warranty: ['warranty'], specification: ['specification', 'specs', 'spec'] }, req: ['name'] },
   projects: { title: 'Projects', table: 'po_projects', list: () => PO.projects, cols: [['code', 'Code'], ['name', 'Name'], ['company_name', 'Company'], ['gstin', 'GSTIN'], ['state', 'State'], ['incharge', 'In-charge']], conflict: 'name',
-    fields: [['name', 'Project name', 'text', 1], ['code', 'Project code (used in numbers)', 'text', 1], ['company_name', 'Company name'], ['gstin', 'Company GSTIN (NA if none)'], ['pan', 'Company PAN'], ['city', 'City'], ['state', 'State'], ['incharge', 'Site in-charge'], ['incharge_phone', 'In-charge phone'], ['expense_type', 'Expense type'], ['budget', 'Budget', 'number'], ['address', 'Work address', 'area'], ['store_location', 'Store location (asset audit)'], ['latitude', 'Latitude', 'number'], ['longitude', 'Longitude', 'number'], ['audit_radius_m', 'Audit radius (metres)', 'number']],
-    map: { name: ['project name', 'name'], city: ['city / location', 'city'], company_name: ['company name'], gstin: ['mapped gstin', 'gstin'], pan: ['pan'], address: ['full work address', 'address'], state: ['state'], code: ['project code', 'code'], budget: ['budget'], expense_type: ['expense type'], incharge: ['project incharge', 'incharge'], store_location: ['store location'], latitude: ['latitude'], longitude: ['longitude'], audit_radius_m: ['audit radius'] }, req: ['name', 'code'] }
+    fields: [['name', 'Project name', 'text', 1], ['code', 'Project code (used in numbers)'], ['company_name', 'Company name'], ['gstin', 'Company GSTIN (NA if none)'], ['pan', 'Company PAN'], ['city', 'City'], ['state', 'State'], ['incharge', 'Site in-charge'], ['incharge_phone', 'Site contact (phone)'], ['expense_type', 'Expense type'], ['budget', 'Budget', 'number'], ['address', 'Work address', 'area'], ['store_location', 'Store location (asset audit)'], ['latitude', 'Latitude', 'number'], ['longitude', 'Longitude', 'number'], ['audit_radius_m', 'Audit radius (metres)', 'number']],
+    map: { name: ['project name', 'name'], city: ['city / location', 'city'], company_name: ['company name'], gstin: ['mapped gstin', 'gstin'], pan: ['pan'], address: ['full work address', 'address'], state: ['state'], code: ['project code', 'code'], budget: ['budget'], expense_type: ['expense type'], incharge: ['project incharge', 'incharge'], store_location: ['store location'], latitude: ['latitude'], longitude: ['longitude'], audit_radius_m: ['audit radius'] }, req: ['name'] }
 };
 const PMT = { tab: 'vendors', q: '', page: 0, off: false };
 const PM_TABS = [['vendors', 'Vendors'], ['items', 'Items'], ['projects', 'Projects'], ['terms', 'Terms'], ['settings', 'Settings']];
@@ -259,7 +260,15 @@ function poMasterForm(cfg, row, redraw) {
   const coPick = isProj ? `<label>Billing company (fills the company fields below)</label><select id="mf_company"><option value="">Not linked</option>${(PO.companies || []).filter(c => c.active || (row && row.company_id === c.id)).map(c => `<option value="${c.id}" ${row && row.company_id === c.id ? 'selected' : ''}>${esc(c.name)}${c.branch ? ' - ' + esc(c.branch) : ''}${c.gstin ? ' (' + esc(c.gstin) + ')' : ''}</option>`).join('')}</select>` : '';
   const isItem = cfg.table === 'po_items', cats = (S.allCats || []).filter(c => c.active || (row && row.asset_category_id === c.id));
   const assetPick = isItem && S.mods.asset ? `<h3 style="margin:14px 0 4px">Asset tracking</h3><label class="chk"><input type="checkbox" id="mf_isasset" ${row && row.is_asset ? 'checked' : ''}> Track as an asset (gets a QR tag when installed)</label><div class="row"><div><label>Asset category</label><select id="mf_acat"><option value="">Choose...</option>${cats.map(c => `<option value="${c.id}" ${row && row.asset_category_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div><div><label>Class</label><select id="mf_mov"><option value="1" ${!row || row.movable !== false ? 'selected' : ''}>Movable</option><option value="0" ${row && row.movable === false ? 'selected' : ''}>Non-movable</option></select></div></div>` : '';
-  const body = coPick + cfg.fields.map(([k, label, type, req]) => type === 'area' ? `<label>${label}</label><textarea id="mf_${k}" rows="2">${esc(row && row[k])}</textarea>` : `<label>${label}${req ? ' *' : ''}</label><input id="mf_${k}" ${type === 'number' ? 'type="number" step="any"' : ''} value="${esc(row && row[k])}">`).join('');
+  const catNames = [...new Set([...(S.allCats || []).filter(c => c.active).map(c => c.name), ...PO.items.map(i => i.category)].filter(Boolean))].sort((x, y) => String(x).localeCompare(String(y)));
+  if (row && row.category && !catNames.includes(row.category)) catNames.push(row.category);
+  const special = (k, label, req) => {   // fields that are not a plain text box
+    if (isProj && k === 'code') return `<label>${label}</label><input id="mf_code" value="${esc(row && row.code)}" ${row && row.code ? 'disabled' : 'placeholder="Leave empty: made from the project name"'}>`;
+    if (isItem && k === 'code') return `<label>${label}</label><input id="mf_code" value="${esc(row && row.code)}" ${row && row.code ? 'disabled' : 'placeholder="Leave empty: next number (0001, 0002...)"'}>`;
+    if (isItem && k === 'category') return `<label>${label}</label><select id="mf_category"><option value="">Choose...</option>${catNames.map(c => `<option ${row && row.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>`;
+    return '';
+  };
+  const body = coPick + cfg.fields.map(([k, label, type, req]) => special(k, label, req) || (type === 'area' ? `<label>${label}</label><textarea id="mf_${k}" rows="2">${esc(row && row[k])}</textarea>` : `<label>${label}${req ? ' *' : ''}</label><input id="mf_${k}" ${type === 'number' ? 'type="number" step="any"' : ''} value="${esc(row && row[k])}">`)).join('');
   const bodyAll = body + assetPick;
   modal({ title: (row ? 'Edit ' : 'Add ') + cfg.title.replace(/s$/, '').toLowerCase(), body: bodyAll, wide: true,
     init: () => { const cs = $('#mf_company'); if (cs) cs.onchange = () => { const c = (PO.companies || []).find(x => x.id === cs.value); if (!c) return; [['company_name', c.name], ['gstin', c.gstin], ['pan', c.pan], ['state', c.state]].forEach(([k, v]) => { const el = $('#mf_' + k); if (el && v) el.value = v; }); } },
@@ -268,6 +277,7 @@ function poMasterForm(cfg, row, redraw) {
     if (cfg.table === 'po_projects' && rec.code) rec.code = rec.code.toUpperCase().replace(/\s+/g, '');
     if (isProj) rec.company_id = mval('mf_company') || null;
     if (cfg.table === 'po_items' && rec.gst == null) rec.gst = 18;
+    if (isItem && rec.hsn) { rec.hsn = rec.hsn.replace(/\s+/g, ''); if (!/^\d{4}(\d{2}(\d{2})?)?$/.test(rec.hsn)) throw new Error('HSN / SAC must be 4, 6 or 8 digits (numbers only).'); }
     if (isItem && S.mods.asset) { rec.is_asset = !!($('#mf_isasset') || {}).checked; rec.asset_category_id = mval('mf_acat') || null; rec.movable = mval('mf_mov') !== '0'; if (rec.is_asset && !rec.asset_category_id) throw new Error('Choose the asset category for an item tracked as an asset.'); }
     const { error } = row ? await sb.from(cfg.table).update(rec).eq('id', row.id) : await sb.from(cfg.table).insert(rec);
     if (error) throw new Error(/duplicate key/i.test(error.message) ? 'That name or code already exists.' : error.message);
@@ -285,7 +295,7 @@ function poVendorSlices(tv, total) {
   if (rest > 0.5) top.push(['Others', rest, '#B8B2A7']);
   return top;
 }
-const APPSET_SECS = [['sig', 'Signatories'], ['drive', 'Documents and Drive'], ['budget', 'Budget control'], ['vendor', 'Vendor quote form'], ['email', 'Email and app address'], ['api', 'API access'], ['backup', 'Backup']];
+const APPSET_SECS = [['sig', 'Signatories'], ['drive', 'Documents and Drive'], ['budget', 'Budget control'], ['vendor', 'Vendor quote form'], ['email', 'Email and app address'], ['api', 'API access'], ['opex', 'OPEX components'], ['backup', 'Backup']];
 function poSettingsMaster(box) {
   const s = PO.settings, can_ = poCan('admin');
   box.innerHTML = `<div class="setlay"><div class="setmenu" id="setmenu"></div><div class="setcards"><h2 style="margin-top:0">App settings</h2><div class="card" data-sec="sig" style="max-width:560px"><h3 style="margin-top:0">Default signatories</h3><p class="mute">Filled in on every new document. You can still change them on a draft.</p>
@@ -302,6 +312,7 @@ function poSettingsMaster(box) {
     ${can_ ? '<button class="btn" id="vfsave">Save</button>' : ''}</div>
     <div class="card" data-sec="email" style="max-width:760px" id="emailcard"></div>
     <div class="card" data-sec="api" style="max-width:760px" id="apicard"></div>
+    <div class="card" data-sec="opex" style="max-width:760px" id="opexcard"></div>
     <div class="card" data-sec="backup" style="max-width:760px" id="backupcard"></div></div></div>`;
   const SECS = APPSET_SECS;
   const showSec = k => { PMT.sec = k; if (typeof setMenuSync === 'function') setMenuSync(); box.querySelectorAll('[data-sec]').forEach(c => { c.style.display = c.dataset.sec === k ? '' : 'none'; }); $('#setmenu').innerHTML = SECS.map(x => `<button class="${x[0] === k ? 'on' : ''}" data-sk="${x[0]}">${x[1]}</button>`).join(''); };
@@ -314,6 +325,7 @@ function poSettingsMaster(box) {
   poEmailCard($('#emailcard'), can_).catch(fail);
   poApiCard($('#apicard'), can_);
   poBackupCard($('#backupcard'), can_);
+  poOpexCard($('#opexcard'), poCan('procurement', 'admin')).catch(fail);
   const bcs = $('#bcsave'); if (bcs) bcs.onclick = async () => {
     const { error } = await sb.from('po_settings').upsert([{ key: 'budget_control', value: mval('bc1') }]); if (error) return fail(error);
     await poLoad(true); toast('Saved');
@@ -422,7 +434,7 @@ async function poBudget() {
     const k = PB.basis === 'month' ? 'mtd' : PB.basis === 'ytd' ? 'ytd' : 'year';
     const lbl = PB.basis === 'month' ? (b.current ? 'this month' : 'no current month in this year') : PB.basis === 'ytd' ? 'to date' : 'full year';
     const row = r => { const bud = pbN(r['budget_' + k]), com = pbN(r['committed_' + k]), act = pbN(r['actual_' + k]), used = bud > 0 ? Math.round(100 * com / bud) : 0;
-      return `<tr><td>${esc(r.name)}</td><td>${esc(r.et)}</td><td class="num">${bud ? poMoney0(bud) : '<span class="mute">none</span>'}</td><td class="num">${poMoney0(com)}</td><td class="num">${poMoney0(act)}</td><td class="num${bud > 0 && bud - com < 0 ? ' err' : ''}">${bud > 0 ? poMoney0(bud - com) : '-'}</td><td class="num"><span${pbCls(used, bud > 0)}>${bud > 0 ? used + '%' : '-'}</span></td><td class="num">${proc && (r.et === 'CAPEX' || r.et === 'OPEX') ? `<button class="btn sec sm" data-be="${r.project_id}:${r.et}">${pbN(r.budget_year) ? 'Edit' : 'Set'}</button>` : ''}</td></tr>`; };
+      return `<tr><td>${esc(r.name)}</td><td>${esc(r.et)}</td><td class="num">${bud ? poMoney0(bud) : '<span class="mute">none</span>'}</td><td class="num">${poMoney0(com)}</td><td class="num">${poMoney0(act)}</td><td class="num${bud > 0 && bud - com < 0 ? ' err' : ''}">${bud > 0 ? poMoney0(bud - com) : '-'}</td><td class="num"><span${pbCls(used, bud > 0)}>${bud > 0 ? used + '%' : '-'}</span></td><td class="num">${proc && (r.et === 'CAPEX' || r.et === 'OPEX') ? `<button class="btn sec sm" data-be="${r.project_id}:${r.et}">${pbN(r.budget_year) ? 'Edit' : 'Set'}</button>` : ''}${r.et === 'CAPEX' && r.project_id ? ` <button class="btn sec sm" data-bl="${r.project_id}">Lines</button>` : ''}</td></tr>`; };
     const tot = (b.totals || []).filter(x => x.et === 'CAPEX' || x.et === 'OPEX');
     const byP = {}; (b.rows || []).filter(r => r.et === 'CAPEX' || r.et === 'OPEX').forEach(r => { const o = byP[r.project_id || r.name] = byP[r.project_id || r.name] || { name: r.name, bud: 0, com: 0 }; o.bud += pbN(r['budget_' + k]); o.com += pbN(r['committed_' + k]); });
     const top = Object.values(byP).filter(o => o.bud > 0).sort((a, c) => c.com / c.bud - a.com / a.bud).slice(0, 6);
@@ -435,6 +447,7 @@ async function poBudget() {
       <div class="card"><p class="mute">Committed is the latest issued PO / WO value, by document date. Actual is approved certificates and bills (net payable), by bill date. Left is budget less committed. Orders with no CAPEX / OPEX appear as "Not set". The financial year runs April to March.</p></div>`;
     $('#btrend').onclick = e => { const bt = e.target.closest('[data-tt]'); if (bt) { PB.tt = bt.dataset.tt; $('#btrend').innerHTML = poTrendHtml(PB.tr, PB.tt); } };
     $('#bres').querySelectorAll('[data-be]').forEach(x => x.onclick = () => { const [p, t] = x.dataset.be.split(':'); poBudgetEdit(p, t, load); });
+    $('#bres').querySelectorAll('[data-bl]').forEach(x => x.onclick = () => poCapexLines(x.dataset.bl, PB.fy, load).catch(fail));
   };
   $('#bfp').onclick = () => { PB.fy--; load().catch(fail); };
   $('#bfn').onclick = () => { PB.fy++; load().catch(fail); };

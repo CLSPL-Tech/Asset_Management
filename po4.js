@@ -381,14 +381,17 @@ async function poVendor(id) {
         ${inp('bh', 'Account holder name', bk.holder)}${inp('bb', 'Bank', bk.bank)}${inp('bbr', 'Branch', bk.branch)}${inp('bi', 'IFSC', bk.ifsc)}
         ${edit ? `<div><label>Account number</label><input id="ba" value="${esc(bk.account)}" autocomplete="off"></div><div><label>Account number again</label><input id="ba2" value="${esc(bk.account)}" autocomplete="off"></div>` : `<div><label>Account number</label><div class="ro">${mask(bk.account)}</div></div>`}</div></div>
       <div class="card"><h3 style="margin-top:0">Documents</h3>${isNew ? '<p class="mute">Save the draft first, then you can upload the PAN card, GST certificate and cancelled cheque (PDF, JPG or PNG, up to 5 MB each).</p>' : ''}
-        ${isNew ? '' : docRow('pan', 'PAN card', v.pan_file, true) + docRow('gst', 'GST certificate', v.gst_file, false) + docRow('cheque', 'Cancelled cheque', v.cheque_file, true)}</div>
+        ${isNew ? '' : docRow('pan', 'PAN card', v.pan_file, true) + docRow('gst', 'GST certificate, or a declaration if the vendor has no GSTIN', v.gst_file, true) + docRow('cheque', 'Cancelled cheque', v.cheque_file, true)}</div>
     </div><div>${isNew ? '' : sideBoxes}</div></div>`;
   $('#vcr').onclick = () => go('#/po/vendors');
   const head = () => ({ name: mval('vn'), gstin: mval('vg'), pan: mval('vp'), state: mval('vs'), payment_terms: mval('vpt'), contact: mval('vc'), phone: mval('vph'), email: mval('ve'), address: mval('va'), pan_file: v.pan_file, gst_file: v.gst_file, cheque_file: v.cheque_file });
   const bank = () => ({ holder: mval('bh'), bank: mval('bb'), branch: mval('bbr'), ifsc: mval('bi'), account: mval('ba'), account_confirm: mval('ba2') });
   const save = () => rpc('vendor_save', { p_id: isNew ? null : v.id, p_head: head(), p_bank: bank() });
   on3('vsave', async () => { const nid = await save(); await poLoad(true); toast('Saved'); if (isNew) go('#/po/vendor/' + nid); else reload(); });
-  on3('vsub', async () => { await save(); const r = await rpc('vendor_submit', { p_id: v.id }); await poLoad(true); toast(submitMsg(r)); reload(); });
+  on3('vsub', async () => {
+    const gstNA = /^(na|n\/a)?$/i.test(mval('vg')), miss = [!v.pan_file && 'PAN card', !v.gst_file && (gstNA ? 'GST declaration (the vendor has no GSTIN)' : 'GST certificate'), !v.cheque_file && 'Cancelled cheque'].filter(Boolean);
+    if (miss.length) throw new Error('Upload before submitting: ' + miss.join(', ') + '.');
+    await save(); const r = await rpc('vendor_submit', { p_id: v.id }); await poLoad(true); toast(submitMsg(r)); reload(); });
   view.onclick = async e => {
     const a = e.target.closest('[data-view]'); if (!a) return; e.preventDefault();
     const w = window.open('', '_blank');
