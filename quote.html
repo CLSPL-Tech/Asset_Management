@@ -84,8 +84,8 @@
       '</div></div>' +
       '<div class="card"><p class="mute" style="margin-top:0">Enter your rate per unit, <b>before GST</b>, for each item you can supply. Leave an item blank if you cannot quote it. Change <b>Your qty</b> if you can supply a different quantity.</p><div class="tw"><table><thead><tr><th>#</th><th>Item</th><th>Unit</th><th class="n">Qty asked</th><th>Your qty</th><th class="n">GST %</th><th>Your rate</th><th class="n">Amount</th><th>Delivery (days)</th><th>Note</th></tr></thead><tbody id="rows">' + rows + '</tbody>' +
         '<tfoot><tr class="tot"><td colspan="7" class="n">Total before GST</td><td class="n" id="t1">0.00</td><td colspan="2"></td></tr><tr class="tot"><td colspan="7" class="n">Total including GST</td><td class="n" id="t2">0.00</td><td colspan="2"></td></tr></tfoot></table></div></div>' +
-      '<div class="card"><b>Anything else you want to quote?</b><p class="mute" style="margin:2px 0 8px">Add items we did not list, such as transport or an alternative product. These are shown to us as additional items from you.</p><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate</th><th>GST %</th><th>Note</th><th></th></tr></thead><tbody id="xrows"></tbody></table></div><button class="sec" id="xadd" type="button">Add a line</button></div>' +
-      '<div class="card"><b>Attach your quotation (optional)</b><p class="mute" style="margin:2px 0 8px">PDF or Word file, up to 5 MB.' + (last && last.file_name ? ' Last attached: <b>' + esc(last.file_name) + '</b>. Choosing a new file replaces it; leave empty to keep none.' : '') + '</p><input id="qf" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></div>' +
+      '<div class="card"><b>Anything else you want to quote?</b><p class="mute" style="margin:2px 0 8px">Add items we did not list, such as transport or an alternative product. These are shown to us as additional items from you.</p><div class="tw"><table><thead><tr><th>Item</th><th>Unit</th><th>Qty</th><th>Rate</th><th>GST %</th><th>Note</th><th></th></tr></thead><tbody id="xrows"></tbody></table></div><button class="sec" id="xadd" type="button">Add item</button></div>' +
+      '<div class="card"><b>Attach your quotation (required)</b><p class="mute" style="margin:2px 0 8px">PDF or Word file, up to 5 MB.' + (last && last.file_name ? ' Last attached: <b>' + esc(last.file_name) + '</b>. Attach your quotation file again with every submission; choosing a file replaces the earlier one.' : '') + '</p><input id="qf" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"></div>' +
       '<div class="card"><label>Remarks (optional)</label><textarea id="qm" rows="3" maxlength="1000">' + esc((last && last.remarks) || '') + '</textarea></div>' +
       '<div id="msg"></div><button id="send">' + (last ? 'Send updated quotation' : 'Send quotation') + '</button>';
     document.getElementById('rows').addEventListener('input', totals);
@@ -131,15 +131,13 @@
     });
     msg.innerHTML = '';
     if (bad) { msg.innerHTML = '<div class="err">' + esc(bad) + '</div>'; return; }
-    var ex = extras(); ex.forEach(function (x) { if (!x.item_name) bad = 'Give each extra line a name.'; else if (!(num(x.rate) > 0)) bad = 'Enter a rate for "' + x.item_name + '".'; else if (!(num(x.qty) > 0)) bad = 'Enter a quantity for "' + x.item_name + '".'; });
+    var ex = extras(); ex.forEach(function (x) { if (!x.item_name) bad = 'Give each extra item a name.'; else if (!(num(x.rate) > 0)) bad = 'Enter a rate for "' + x.item_name + '".'; else if (!(num(x.qty) > 0)) bad = 'Enter a quantity for "' + x.item_name + '".'; });
     if (bad) { msg.innerHTML = '<div class="err">' + esc(bad) + '</div>'; return; }
     if (!lines.length && !ex.length) { msg.innerHTML = '<div class="err">Enter a rate for at least one item.</div>'; return; }
     var f = document.getElementById('qf').files[0];
-    if (f) {
-      var okt = /\.(pdf|docx?)$/i.test(f.name);
-      if (!okt) { msg.innerHTML = '<div class="err">Attach a PDF or Word file.</div>'; return; }
-      if (f.size > 5 * 1024 * 1024) { msg.innerHTML = '<div class="err">The file is larger than 5 MB.</div>'; return; }
-    }
+    if (!f) { msg.innerHTML = '<div class="err">Attach your quotation as a PDF or Word file before sending.</div>'; return; }
+    if (!/\.(pdf|docx?)$/i.test(f.name)) { msg.innerHTML = '<div class="err">Attach a PDF or Word file.</div>'; return; }
+    if (f.size > 5 * 1024 * 1024) { msg.innerHTML = '<div class="err">The file is larger than 5 MB.</div>'; return; }
     var info = { quote_date: val('qd'), contact: val('qc'), quote_ref: val('qr'), payment_terms: val('qp'), validity_days: val('qv'), remarks: val('qm') };
     btn.disabled = true; btn.textContent = 'Sending...';
     upload(f).then(function (file) {
@@ -152,7 +150,7 @@
     if (!f) return Promise.resolve(null);
     var safe = f.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80), path = token + '/' + Date.now() + '_' + safe;
     return fetch(C.SUPABASE_URL + '/storage/v1/object/vendor-quotes/' + path, { method: 'POST', headers: { 'apikey': C.SUPABASE_ANON_KEY, 'Authorization': 'Bearer ' + C.SUPABASE_ANON_KEY, 'Content-Type': f.type || 'application/octet-stream', 'x-upsert': 'false' }, body: f })
-      .then(function (r) { if (!r.ok) throw new Error('The file could not be uploaded. Try a smaller PDF or Word file, or send without it.'); return { path: path, name: f.name }; });
+      .then(function (r) { if (!r.ok) throw new Error('The file could not be uploaded. Try a smaller PDF or Word file.'); return { path: path, name: f.name }; });
   }
   function val(id) { return document.getElementById(id).value; }
 
