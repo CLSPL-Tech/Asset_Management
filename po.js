@@ -169,25 +169,44 @@ function poLoadPdfLib() {
     document.head.appendChild(s);
   });
 }
+/* builds the PDF of one document; asBlob true returns the file data (for email), false saves it to the user's computer */
+async function poMakePdf(id, asBlob) {
+  const { data: d, error } = await sb.from('po_documents').select('*').eq('id', id).maybeSingle();
+  if (error) throw error;
+  if (!d) throw new Error('Document not found.');
+  if (!(await poPrintAllowed(d))) throw new Error('This order is not available to your role.');
+  const { data: items } = await sb.from('po_doc_items').select('*').eq('document_id', id).order('line_no');
+  const ctx = await poPrintCtx(d);
+  await poLoadPdfLib();
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff';
+  box.innerHTML = poDocHtml(d, items || [], ctx);
+  document.body.appendChild(box);
+  const name = (d.base_no + (d.amend_no > 0 ? '_A' + d.amend_no : '')).replace(/[^\w.-]+/g, '_') + '.pdf';
+  try {
+    const w = window.html2pdf().set({ margin: [8, 6, 8, 6], filename: name, image: { type: 'jpeg', quality: 0.92 }, html2canvas: { scale: 1.5, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' } }).from(box);
+    if (asBlob) return { name, blob: await w.outputPdf('blob') };
+    await w.save();
+    return { name };
+  } finally { box.remove(); }
+}
 async function poPdf(id, el) {
   if (el) el.style.opacity = '.4';
-  let box;
+  try { await poMakePdf(id, false); } catch (e) { fail(e); }
+  finally { if (el) el.style.opacity = ''; }
+}
+/* email the issued document to its vendor with the PDF attached (needs the send-rfq-email function and the email accounts in PO settings) */
+async function poMailVendor(id) {
   try {
-    const { data: d, error } = await sb.from('po_documents').select('*').eq('id', id).maybeSingle();
-    if (error) throw error;
-    if (!d) throw new Error('Document not found.');
-    if (!(await poPrintAllowed(d))) throw new Error('This order is not available to your role.');
-    const { data: items } = await sb.from('po_doc_items').select('*').eq('document_id', id).order('line_no');
-    const ctx = await poPrintCtx(d);
-    await poLoadPdfLib();
-    box = document.createElement('div');
-    box.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff';
-    box.innerHTML = poDocHtml(d, items || [], ctx);
-    document.body.appendChild(box);
-    const name = (d.base_no + (d.amend_no > 0 ? '_A' + d.amend_no : '')).replace(/[^\w.-]+/g, '_') + '.pdf';
-    await window.html2pdf().set({ margin: [8, 6, 8, 6], filename: name, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }, pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' } }).from(box).save();
-  } catch (e) { fail(e); }
-  finally { if (box) box.remove(); if (el) el.style.opacity = ''; }
+    const { name, blob } = await poMakePdf(id, true);
+    const pdf = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = () => rej(new Error('Could not read the PDF.')); r.readAsDataURL(blob); });
+    const { data, error } = await sb.functions.invoke('send-rfq-email', { body: { action: 'po', doc: id, pdf, filename: name } });
+    if (error) { toast('The vendor email was not sent: the email function is not available.', true); return; }
+    if (!data || data.ok === false) { toast('The vendor email was not sent: ' + String((data && data.error) || 'unknown error').replace(/\.+$/, '') + '.', true); return; }
+    if (data.skipped) { toast('Automatic email is not set up for ' + (data.mode === 'live' ? 'Live' : 'Test') + ' in PO settings, so the vendor was not emailed.', true); return; }
+    if (data.noMail) { toast('The vendor ' + data.vendor + ' has no email address, so nothing was sent. Add it in the vendor master and use Email to vendor.', true); return; }
+    toast(data.mode === 'test' ? 'Emailed with the PDF (Test mode: sent to the test inbox ' + data.inbox + ').' : 'Emailed to ' + data.vendor + ' with the PDF.');
+  } catch (e) { toast('The vendor email was not sent: ' + ((e && e.message) || e), true); }
 }
 /* any link marked data-pdf downloads the PDF instead of navigating */
 document.addEventListener('click', e => {
@@ -332,7 +351,7 @@ async function poDoc(id) {
   if (canEditDoc(d)) acts.push('<button class="btn" id="pdsubmit">Submit for approval</button>');
   if (d.status === 'approved' && poCan('procurement', 'admin')) acts.push('<button class="btn sec" id="pdback">Send back</button><button class="btn" id="pdissue">Issue</button>');
   const latest = (vs.data || []).every(v => v.amend_no <= d.amend_no);
-  if (d.status === 'issued' && poCan('procurement', 'admin')) { if (latest) acts.push('<button class="btn sec" id="pdamend">Create amendment</button>'); acts.push('<button class="btn sec" id="pdadv">Advance certificate</button>'); }
+  if (d.status === 'issued' && poCan('procurement', 'admin')) { if (latest) acts.push('<button class="btn sec" id="pdamend">Create amendment</button>'); acts.push('<button class="btn sec" id="pdadv">Advance certificate</button>'); acts.push('<button class="btn sec" id="pdmail">Email to vendor</button>'); }
   if (d.status !== 'void' && poCan('admin')) acts.push('<button class="btn sec" id="pdfix">Correct project / CAPEX-OPEX</button><button class="btn red" id="pdvoid">Void</button>');
   const opt = (arr, cur) => arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const expList = [...new Set([...PD_EXP, ...PO.projects.map(p => p.expense_type).filter(Boolean), d.expense_type].filter(Boolean))];
@@ -405,13 +424,14 @@ async function poDoc(id) {
   });
   on('pdissue', async () => {
     if (!(await confirmBox('Issue this ' + d.doc_type + '? The issued version is locked. Later changes need an amendment.', 'Issue', false))) return;
-    const { error: e } = await sb.rpc('po_issue', { p_id: d.id }); if (e) throw e; toast('Issued'); await poDoc(d.id);
+    const { error: e } = await sb.rpc('po_issue', { p_id: d.id }); if (e) throw e; toast('Issued'); await poDoc(d.id); await poMailVendor(d.id);
   });
   on('pdamend', async () => {
     if (!(await confirmBox('Create amendment A' + (d.amend_no + 1) + '? It starts as a draft copy of this version.', 'Create amendment', false))) return;
     const { data, error: e } = await sb.rpc('po_amend', { p_id: d.id }); if (e) throw e; go('#/po/doc/' + data);
   });
   on('pdadv', async () => go('#/po/adv/' + d.id));
+  on('pdmail', async () => { if (await confirmBox('Email ' + docNo(d) + ' with the PDF to the vendor?', 'Email', false)) await poMailVendor(d.id); });
   on('pdvoid', async () => {
     modal({ title: 'Void ' + docNo(d), danger: true, body: '<p>A voided document stays on record but is no longer valid.</p><label>Reason (required)</label><textarea id="rsn" rows="2"></textarea>', save: 'Void',
       onSave: async () => { const { error: e } = await sb.rpc('po_void', { p_id: d.id, p_reason: mval('rsn') }); if (e) throw e; }, after: () => poDoc(d.id) });

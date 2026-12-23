@@ -77,6 +77,37 @@ Deno.serve(async (req) => {
       await user.rpc('rfq_email_done', { p_rfq: body.rfq, p_mode: c.mode, p_sent: sent.length, p_note: note || null });
       return out({ ok: true, mode: c.mode, inbox: c.inbox, sent, failed, noMail });
     }
+    // ---- email an issued PO / WO to its vendor, PDF attached (the browser makes the PDF) ----
+    if (body.action === 'po') {
+      const pdf = String(body.pdf || '');
+      if (!pdf || pdf.length > 14_000_000) return out({ ok: false, error: 'The PDF is missing or too large.' });
+      const prep = await user.rpc('po_email_prepare', { p_doc: body.doc });
+      if (prep.error) return out({ ok: false, error: prep.error.message });
+      const c = prep.data;
+      if (!c.configured) return out({ ok: true, skipped: true, mode: c.mode });
+      if (!c.vendor.email || !okMail(c.vendor.email)) {
+        await user.rpc('po_email_done', { p_doc: body.doc, p_mode: c.mode, p_sent: 0, p_note: 'The vendor has no valid email address.' });
+        return out({ ok: true, noMail: true, vendor: c.vendor.name });
+      }
+      const pw = await admin.rpc('email_secret', { p_which: c.mode });
+      if (pw.error || !pw.data) return out({ ok: false, error: 'The app password could not be read.' });
+      const test = c.mode === 'test', kind = c.doc.doc_type === 'PO' ? 'Purchase Order' : 'Work Order';
+      const text = (test ? `TEST MODE. In Live mode this message would go to ${c.vendor.name} <${c.vendor.email}>.\n\n` : '')
+        + `Dear ${c.vendor.contact || c.vendor.name || 'Sir / Madam'},\n\nPlease find attached ${kind} ${c.doc.no}${c.doc.date ? ' dated ' + fmtDate(c.doc.date) : ''}${c.doc.project ? ' for ' + c.doc.project : ''}.\n\nKindly acknowledge receipt and confirm the delivery or start date.\n\nRegards`;
+      const subject = (test ? '[TEST] ' : '') + kind + ' ' + c.doc.no + (c.doc.project ? ' - ' + c.doc.project : '');
+      try {
+        await transport(c.from_addr, pw.data).sendMail({
+          from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : c.vendor.email, replyTo: c.from_addr, subject, text,
+          attachments: [{ filename: String(body.filename || (c.doc.no + '.pdf')).replace(/[^\w.-]+/g, '_'), content: pdf, encoding: 'base64', contentType: 'application/pdf' }],
+        });
+      } catch (e) {
+        const why = String((e as Error).message || e).slice(0, 200);
+        await user.rpc('po_email_done', { p_doc: body.doc, p_mode: c.mode, p_sent: 0, p_note: why });
+        return out({ ok: false, error: 'The mail server refused the message: ' + why });
+      }
+      await user.rpc('po_email_done', { p_doc: body.doc, p_mode: c.mode, p_sent: 1, p_note: null });
+      return out({ ok: true, mode: c.mode, inbox: c.inbox, vendor: c.vendor.name });
+    }
     return out({ ok: false, error: 'Unknown action.' }, 400);
   } catch (e) {
     return out({ ok: false, error: String((e as Error).message || e) }, 500);
