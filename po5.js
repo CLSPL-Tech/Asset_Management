@@ -1,18 +1,19 @@
 /* PO / WO module - part 5 (Release 3): RA bill and final certificate, attached files, inventory and material transfer (MTO). */
 
 /* ---------- attached files (any record) ---------- */
-async function poFilesBox(entity, id, canAdd) {
+/* opt.title / opt.empty change the wording; opt.readOnly hides Remove (used to show the indent's files on the RFQ). */
+async function poFilesBox(entity, id, canAdd, opt = {}) {
   const box = $('#filesbox'); if (!box) return;
   const { data, error } = await sb.from('po_files').select('*').eq('entity', entity).eq('entity_id', id).order('at');
   if (error) { box.innerHTML = ''; return; }
   const rows = data || [];
-  box.innerHTML = `<div class="card"><h3 style="margin-top:0">Files</h3>${rows.length ? rows.map(f => `<div class="trow"><span><a href="#" data-fview="${esc(f.path)}">${esc(f.label)}</a> <small class="mute">${esc(f.by_name || '')} ${esc(fmtWhen(f.at))}</small></span><button class="btn sec sm" data-fdel="${f.id}">Remove</button></div>`).join('') : '<p class="mute">No files yet. Add measurement sheets, photos, signed copies or completion papers.</p>'}
-    ${canAdd ? '<label>Add a file</label><input id="flabel" placeholder="What is it (for example Measurement sheet)"><input type="file" id="ffile" accept=".pdf,.jpg,.jpeg,.png,.xlsx,.docx"><button class="btn sec" id="fadd" style="margin-top:6px">Upload</button>' : ''}</div>`;
+  box.innerHTML = `<div class="card"><h3 style="margin-top:0">${esc(opt.title || 'Files')}</h3>${rows.length ? rows.map(f => `<div class="trow"><span><a href="#" data-fview="${esc(f.path)}">${esc(f.label)}</a> <small class="mute">${esc(f.by_name || '')} ${esc(fmtWhen(f.at))}</small></span>${opt.readOnly ? '' : `<button class="btn sec sm" data-fdel="${f.id}">Remove</button>`}</div>`).join('') : `<p class="mute">${esc(opt.empty || 'No files yet. Add measurement sheets, photos, signed copies or completion papers.')}</p>`}
+    ${canAdd ? '<label>Add a file</label><input id="flabel" placeholder="What is it (for example Measurement sheet)"><input type="file" id="ffile" accept=".pdf,.jpg,.jpeg,.png,.xlsx,.xls,.docx,.doc,.dwg"><button class="btn sec" id="fadd" style="margin-top:6px">Upload</button>' : ''}</div>`;
   box.onclick = async e => {
     const v = e.target.closest('[data-fview]'), d = e.target.closest('[data-fdel]');
     try {
       if (v) { e.preventDefault(); if (/^https?:/.test(v.dataset.fview)) { window.open(v.dataset.fview, '_blank', 'noopener'); return; } const w = window.open('', '_blank'); const r = await sb.storage.from('po-files').createSignedUrl(v.dataset.fview, 300); if (r.error) { if (w) w.close(); throw r.error; } w.location = r.data.signedUrl; }
-      if (d) { await rpc('po_file_remove', { p_id: d.dataset.fdel }); toast('Removed'); poFilesBox(entity, id, canAdd); }
+      if (d) { await rpc('po_file_remove', { p_id: d.dataset.fdel }); toast('Removed'); poFilesBox(entity, id, canAdd, opt); }
     } catch (er) { fail(er); }
   };
   const add = $('#fadd');
@@ -23,7 +24,7 @@ async function poFilesBox(entity, id, canAdd) {
       const ext = (f.name.split('.').pop() || 'bin').toLowerCase(), path = `${entity}/${id}/${Date.now()}.${ext}`;
       const up = await sb.storage.from('po-files').upload(path, f, { contentType: f.type || undefined, upsert: false }); if (up.error) throw up.error;
       await rpc('po_file_add', { p_entity: entity, p_id: id, p_label: mval('flabel') || f.name, p_path: path, p_size: f.size });
-      toast('Uploaded'); poFilesBox(entity, id, canAdd);
+      toast('Uploaded'); poFilesBox(entity, id, canAdd, opt);
     } catch (er) { fail(er); }
   };
 }

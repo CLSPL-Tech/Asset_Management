@@ -233,6 +233,7 @@ async function poIndent(id) {
   on3('incan', async () => { if (!(await confirmBox('Cancel this indent?', 'Cancel indent'))) return; await rpc('indent_cancel', { p_id: d.id }); reload(); });
   on3('inrfq', async () => { const r = await rpc('rfq_create', { p_project: null, p_indent: d.id }); go('#/po/rfq/' + r); });
   flowRender('indent', d.id, reload).catch(() => { }); evRender('indent', d.id);
+  poFilesBox('indent', d.id, d.status !== 'cancelled', { title: 'Attachments', empty: 'No files yet. Attach a quotation, drawings or photos for the approver and for procurement.' }).catch(() => { });
 }
 
 async function poIndentPrint(id) {
@@ -474,6 +475,7 @@ async function poRfq(id) {
   if (d.status === 'awarded' && proc && !RF.aw.length) { const bx = document.createElement('div'); bx.className = 'card'; bx.innerHTML = '<button class="btn" id="rfpo">Create PO / WO</button> <span class="mute">for the awarded vendor</span>'; view.querySelector('.pdgrid > div').appendChild(bx);
     on3('rfpo', async () => modal({ title: 'Create the order', body: '<label>Type</label><select id="rpt"><option value="PO">Purchase Order (PO)</option><option value="WO">Work Order (WO)</option></select>', save: 'Create draft', onSave: async () => { go('#/po/doc/' + await rpc('rfq_create_po', { p_id: d.id, p_type: mval('rpt') })); } })); }
   flowRender('rfq', d.id, reload).catch(() => { }); evRender('rfq', d.id);
+  if (d.indent_id) poFilesBox('indent', d.indent_id, false, { title: 'Files from the indent', empty: 'No files were attached to the indent.', readOnly: true }).catch(() => { });
 }
 
 /* ---------- Automatic RFQ email (needs the send-rfq-email function, see SETUP.md) ---------- */
