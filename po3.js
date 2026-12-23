@@ -171,7 +171,7 @@ async function poIndent(id) {
   if (edit) acts.push('<button class="btn sec" id="insave">Save</button><button class="btn" id="insub">Submit for approval</button>');
   if ((d.status === 'draft' || d.status === 'approved') && (proc || d.requested_by === S.userId)) acts.push('<button class="btn sec" id="incan">Cancel indent</button>');
   if (['cancelled', 'approved', 'sourcing', 'ordered'].includes(d.status) && (proc || d.requested_by === S.userId)) acts.push('<button class="btn sec" id="inre">Re-initiate</button>');
-  acts.push('<button class="btn sec" id="inprint">Print form</button>');
+  acts.unshift('<button class="btn" id="inprint">Print form</button>');   // Print stays the first button
   if (poCan('admin') && d.status !== 'draft') acts.push('<button class="btn sec" id="infix">Correct project / CAPEX-OPEX</button>');
   if (proc && ['approved', 'sourcing'].includes(d.status)) acts.push('<button class="btn" id="inrfq">Get quotes (RFQ2)</button>');
   const steps = [['draft', 'Draft'], ['submitted', 'Approval'], ['approved', 'Approved'], ['sourcing', 'Sourcing'], ['ordered', 'Ordered']];
@@ -327,7 +327,7 @@ async function poRfq(id) {
   if (d.status === 'open' && proc) acts.push('<button class="btn sec" id="rfq-save">Save quotes</button><button class="btn" id="rfaward">Send award for approval</button>');
   if (d.status === 'open' && proc && rfFormOn()) acts.push(`<button class="btn sec" id="rfvqx">${d.vq_closed ? 'Reopen vendor form' : 'Close vendor form'}</button>`);
   if (['draft', 'open'].includes(d.status) && proc) acts.push('<button class="btn sec" id="rfcan">Cancel RFQ</button>');
-  if (d.status !== 'draft') acts.push('<button class="btn sec" id="rfprint">Comparison chart (print)</button>');
+  if (d.status !== 'draft') acts.unshift('<button class="btn" id="rfprint">Comparison chart (print)</button>');
   const steps = [['draft', 'Draft'], ['open', 'Quotes'], ['submitted', 'Award approval'], ['awarded', 'Awarded'], ['ordered', 'Ordered']];
   const vName = vid => { const v = poVend(vid); return v ? v.name : '?'; };
   const q = (vid, iid) => RF.quotes.find(x => x.vendor_id === vid && x.rfq_item_id === iid);

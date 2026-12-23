@@ -115,7 +115,7 @@ async function poInvoiceRA(id) {
     return `<div class="card"><h3 style="margin-top:0">Final payment certificate</h3><div class="trow"><span>Taxable</span><b>${m(d.taxable)}</b></div><div class="trow"><span>GST</span><b>${m(d.gst)}</b></div><div class="trow"><span>Less deduction</span><b>- ${m(d.other_amt)}</b></div><div class="trow grand"><span>Final amount payable</span><b>${m(d.total)}</b></div></div>`;
   };
   const acts = [];
-  if (!isNew) acts.push('<button class="btn sec" id="rprint">Print / Save as PDF</button>');
+  if (!isNew) acts.unshift('<button class="btn" id="rprint">Print / Save as PDF</button>');
   if (edit) acts.push(`<button class="btn sec" id="rsave">Save</button>${isNew ? '' : '<button class="btn" id="rsub">Submit for approval</button>'}`);
   if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push(`<button class="btn sec" id="rhand">${d.status === 'part_paid' ? 'Send link for balance' : d.handed_at ? 'Send to Accounts again' : 'Send to Accounts'}</button>`);
   if (!isNew && poCan('procurement', 'admin') && ['approved', 'part_paid'].includes(d.status)) acts.push('<button class="btn" id="rpay">Record payment</button>');

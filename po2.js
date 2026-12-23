@@ -84,8 +84,14 @@ async function poAdvance(id, certId) {
   const saved = certId ? (certs || []).find(c => c.id === certId) : null;
   if (saved) {
     const f = { type: saved.advance_type, input: saved.advance_input, mode: saved.gst_mode, inv: saved.invoice_no, invDate: saved.invoice_date };
-    view.innerHTML = `<div class="ph noprint"><h2>Advance certificate</h2><div class="pa"><button class="btn sec" id="abk">&larr; Back</button><button class="btn" id="apr">Print / Save as PDF</button></div></div>${poCertHtml(d, ctx, saved.result, f)}`;
-    $('#abk').onclick = () => go('#/po/doc/' + id); $('#apr').onclick = () => window.print(); return;
+    view.innerHTML = `<div class="ph noprint"><h2>Advance certificate</h2><div class="pa"><button class="btn sec" id="abk">&larr; Back</button><button class="btn" id="apr">Print / Save as PDF</button>${poCan('procurement', 'admin') ? '<button class="btn sec" id="adel">Delete certificate</button>' : ''}</div></div>${poCertHtml(d, ctx, saved.result, f)}`;
+    $('#abk').onclick = () => go('#/po/doc/' + id); $('#apr').onclick = () => window.print();
+    if ($('#adel')) $('#adel').onclick = async () => {
+      if (!(await confirmBox('Delete this advance certificate? This cannot be undone.', 'Delete'))) return;
+      const { error: e } = await sb.rpc('po_delete_advance', { p_id: saved.id }); if (e) return fail(e);
+      toast('Certificate deleted'); go('#/po/doc/' + id);
+    };
+    return;
   }
   const last = (certs || [])[0], prevDef = last ? r2(Number(last.result.advance_total) - Number(last.result.other)) : 0;
   view.innerHTML = `<div class="ph noprint"><h2>Advance certificate - ${esc(docNo(d))}</h2><div class="pa"><button class="btn sec" id="abk">&larr; Back</button></div></div>
@@ -107,6 +113,7 @@ async function poAdvance(id, certId) {
     const { data, error: e } = await sb.rpc('po_calc_advance', { p_doc: id, p_type: f.type, p_input: f.input, p_mode: f.mode, p_prev: f.prev, p_other: f.other });
     if (e) { fail(e); return null; }
     $('#asum').innerHTML = `<div class="trow"><span>Final contract value</span><b>${poMoney(data.final)}</b></div><div class="trow"><span>Advance (base)</span><b>${poMoney(data.advance_base)}</b></div><div class="trow"><span>GST on advance</span><b>${poMoney(data.advance_gst)}</b></div><div class="trow"><span>Advance total (${data.advance_pct}% of order)</span><b>${poMoney(data.advance_total)}</b></div><div class="trow grand"><span>Net payment due</span><b>${poMoney(data.net)}</b></div><div class="trow"><span>Balance to finish</span><b>${poMoney(data.balance)}</b></div>`;
+    if (Number(data.advance_total) > Number(data.final) + 0.005) $('#asum').insertAdjacentHTML('beforeend', '<p class="err">The advance is more than the order value. It cannot be saved.</p>');
     $('#aprev').innerHTML = poCertHtml(d, ctx, data, f); return data;
   };
   view.oninput = view.onchange = () => { clearTimeout(PA.timer); PA.timer = setTimeout(calc, 350); };

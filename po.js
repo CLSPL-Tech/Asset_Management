@@ -282,7 +282,7 @@ async function poDoc(id) {
     `<div class="stepper">${steps.map((s, i) => `<span class="stp ${i < cur ? 'done' : i === cur ? 'now' : ''}">${i + 1}. ${POSTAT[s]}</span>`).join('<i></i>')}</div>`;
   const acts = [];
   if (edit) acts.push('<button class="btn sec" id="pdsave">Save draft</button>');
-  acts.push('<button class="btn sec" id="pdprint">Preview / Print</button>');
+  acts.unshift('<button class="btn" id="pdprint">Preview / Print</button>');
   if (canEditDoc(d)) acts.push('<button class="btn" id="pdsubmit">Submit for approval</button>');
   if (d.status === 'approved' && poCan('procurement', 'admin')) acts.push('<button class="btn sec" id="pdback">Send back</button><button class="btn" id="pdissue">Issue</button>');
   const latest = (vs.data || []).every(v => v.amend_no <= d.amend_no);
