@@ -76,7 +76,8 @@ async function wfList(o) {
   $('#wlq').oninput = e => { st.q = e.target.value; draw(); };
   view.querySelectorAll('[data-xf]').forEach(el => { el.onchange = () => { st[el.dataset.xf] = el.value; draw(); }; });
   $('#wlc').onclick = e => { const c = e.target.closest('.chip'); if (c) { st.s = c.dataset.s; draw(); } };
-  $('#wlb').onclick = e => { const cb = e.target.closest('[data-sel]'); if (cb) { (WL.picked || (WL.picked = {}))[cb.dataset.sel] = cb.checked; return; } const tr = e.target.closest('tr.clk'); if (tr) go(o.route + tr.dataset.id); };
+  $('#wlb').onclick = e => { if (e.target.closest('a[data-dl]')) return;   // a download link opens the print page itself, not the row
+    const cb = e.target.closest('[data-sel]'); if (cb) { (WL.picked || (WL.picked = {}))[cb.dataset.sel] = cb.checked; return; } const tr = e.target.closest('tr.clk'); if (tr) go(o.route + tr.dataset.id); };
   if (o.onInit) o.onInit(rows);
   if (o.newBtn) $('#wlnew').onclick = o.onNew;
   draw();
@@ -136,6 +137,12 @@ const IN = { d: null, items: [] };
 const indEdit = d => d.status === 'draft' && (poCan('procurement', 'admin') || d.requested_by === S.userId);
 const indOpts = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(v => `<option value="${esc(v[0])}" ${cur === v[0] ? 'selected' : ''}>${esc(v[1])}</option>`).join('');
 async function poIndents() {
+  /* Final orders per indent, so the list itself offers the download: the latest ISSUED version of each PO / WO raised from an indent. */
+  const orders = {};   // indent id -> array of orders
+  const { data: od } = await sb.from('po_documents').select('id,indent_id,base_no,amend_no,doc_type').eq('status', 'issued').not('indent_id', 'is', null).limit(5000);
+  const newest = {}; (od || []).forEach(x => { if (!newest[x.base_no] || x.amend_no > newest[x.base_no].amend_no) newest[x.base_no] = x; });   // keep only the highest amendment of each order number
+  Object.values(newest).forEach(x => { (orders[x.indent_id] || (orders[x.indent_id] = [])).push(x); });
+  const dl = r => (orders[r.id] || []).map(x => `<a href="#/po/print/${x.id}" data-dl="1">${esc(x.doc_type)} ${esc(x.base_no)}${x.amend_no > 0 ? ' A' + x.amend_no : ''}</a>`).join('<br>') || '<span class="mute">-</span>';
   return wfList({ key: 'indent', title: 'Indent', hint: 'A request for something to be bought or done: WRF (work at site) or MIS (finished goods). It is approved first, then sourced (quotes) or ordered directly.', table: 'po_indents', select: '*, po_indent_items(qty,est_rate)',
     open: ['draft', 'submitted', 'approved', 'sourcing'], statuses: ['draft', 'submitted', 'approved', 'sourcing', 'ordered', 'cancelled'], route: '#/po/indent/', newBtn: '+ New indent', empty: 'No indents yet.',
     map: r => ({ ...r, _val: (r.po_indent_items || []).reduce((s, i) => s + numv(i.qty) * numv(i.est_rate), 0), _n: (r.po_indent_items || []).length }),
@@ -147,7 +154,7 @@ async function poIndents() {
       && (!st.proj || r.project_id === st.proj) && (!st.by || r.requested_by_name === st.by),
     stats: list => { const n = s => list.filter(r => r.status === s).length; return `<div class="stats"><div class="stat"><b>${list.length}</b><span>Indents shown</span></div><div class="stat"><b>${poShort(list.reduce((t, r) => t + r._val, 0))}</b><span>Estimated value</span></div><div class="stat"><b>${n('submitted')}</b><span>In approval</span></div><div class="stat"><b>${n('approved') + n('sourcing')}</b><span>To order</span></div><div class="stat"><b>${n('ordered')}</b><span>Ordered</span></div></div>`; },
     cols: [['Number', r => `<b>${esc(r.indent_no)}</b>`, 'nw', 1], ['Type', r => r.indent_type || 'WRF'], ['Project', r => poProjName(r.project_id)], ['What for', r => r.title || '-', 'cut'], ['Required by', r => r.needed_by ? poDate(r.needed_by) : '-', 'nw'], ['Requested by', r => r.requested_by_name || ''],
-      ['CAPEX / OPEX', r => r.expense_type || '-'], ['Lines', r => r._n, 'num'], ['Est. value', r => poMoney0(r._val), 'num'], ['Status', r => wfBadge(r.status), '', 1]],
+      ['CAPEX / OPEX', r => r.expense_type || '-'], ['Lines', r => r._n, 'num'], ['Est. value', r => poMoney0(r._val), 'num'], ['Status', r => wfBadge(r.status), '', 1], ['Approved PO / WO (download)', dl, 'nw']],
     onNew: () => modal({ title: 'New indent', body: `<label>Type</label><select id="nit"><option value="WRF">WRF - work at site</option><option value="MIS">MIS - finished goods</option></select><label>Project</label><select id="nip"><option value="">Choose project</option>${projOptions(PO.defProj)}</select><p class="mute">The number comes from the type and the project code, for example WRF-ABC-001.</p>`, save: 'Create draft',
       onSave: async () => { if (!mval('nip')) throw new Error('Choose a project.'); go('#/po/indent/' + await rpc('indent_create', { p_project: mval('nip'), p_type: mval('nit') })); } }) });
 }
