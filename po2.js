@@ -434,7 +434,7 @@ async function poBudget() {
     const k = PB.basis === 'month' ? 'mtd' : PB.basis === 'ytd' ? 'ytd' : 'year';
     const lbl = PB.basis === 'month' ? (b.current ? 'this month' : 'no current month in this year') : PB.basis === 'ytd' ? 'to date' : 'full year';
     const row = r => { const bud = pbN(r['budget_' + k]), com = pbN(r['committed_' + k]), act = pbN(r['actual_' + k]), used = bud > 0 ? Math.round(100 * com / bud) : 0;
-      return `<tr><td>${esc(r.name)}</td><td>${esc(r.et)}</td><td class="num">${bud ? poMoney0(bud) : '<span class="mute">none</span>'}</td><td class="num">${poMoney0(com)}</td><td class="num">${poMoney0(act)}</td><td class="num${bud > 0 && bud - com < 0 ? ' err' : ''}">${bud > 0 ? poMoney0(bud - com) : '-'}</td><td class="num"><span${pbCls(used, bud > 0)}>${bud > 0 ? used + '%' : '-'}</span></td><td class="num">${proc && (r.et === 'CAPEX' || r.et === 'OPEX') ? `<button class="btn sec sm" data-be="${r.project_id}:${r.et}">${pbN(r.budget_year) ? 'Edit' : 'Set'}</button>` : ''}${r.et === 'CAPEX' && r.project_id ? ` <button class="btn sec sm" data-bl="${r.project_id}">Lines</button>` : ''}</td></tr>`; };
+      return `<tr><td>${esc(r.name)}</td><td>${esc(r.et)}</td><td class="num">${bud ? poMoney0(bud) : '<span class="mute">none</span>'}</td><td class="num">${poMoney0(com)}</td><td class="num">${poMoney0(act)}</td><td class="num${bud > 0 && bud - com < 0 ? ' err' : ''}">${bud > 0 ? poMoney0(bud - com) : '-'}</td><td class="num"><span${pbCls(used, bud > 0)}>${bud > 0 ? used + '%' : '-'}</span></td><td class="num">${proc && (r.et === 'CAPEX' || r.et === 'OPEX') ? `<button class="btn sec sm" data-be="${r.project_id}:${r.et}">${pbN(r.budget_year) ? 'Edit' : 'Set'}</button>` : ''}${r.et === 'CAPEX' && r.project_id ? ` <button class="btn sec sm" data-bl="${r.project_id}">Lines</button>` : ''}${r.et === 'OPEX' && r.project_id ? ` <button class="btn sec sm" data-bo="${r.project_id}">Lines</button>` : ''}</td></tr>`; };
     const tot = (b.totals || []).filter(x => x.et === 'CAPEX' || x.et === 'OPEX');
     const byP = {}; (b.rows || []).filter(r => r.et === 'CAPEX' || r.et === 'OPEX').forEach(r => { const o = byP[r.project_id || r.name] = byP[r.project_id || r.name] || { name: r.name, bud: 0, com: 0 }; o.bud += pbN(r['budget_' + k]); o.com += pbN(r['committed_' + k]); });
     const top = Object.values(byP).filter(o => o.bud > 0).sort((a, c) => c.com / c.bud - a.com / a.bud).slice(0, 6);
@@ -447,6 +447,7 @@ async function poBudget() {
       <div class="card"><p class="mute">Committed is the latest issued PO / WO value, by document date. Actual is approved certificates and bills (net payable), by bill date. Left is budget less committed. Orders with no CAPEX / OPEX appear as "Not set". The financial year runs April to March.</p></div>`;
     $('#btrend').onclick = e => { const bt = e.target.closest('[data-tt]'); if (bt) { PB.tt = bt.dataset.tt; $('#btrend').innerHTML = poTrendHtml(PB.tr, PB.tt); } };
     $('#bres').querySelectorAll('[data-be]').forEach(x => x.onclick = () => { const [p, t] = x.dataset.be.split(':'); poBudgetEdit(p, t, load); });
+    $('#bres').querySelectorAll('[data-bo]').forEach(x => x.onclick = () => poOpexLines(x.dataset.bo, PB.fy, load).catch(fail));
     $('#bres').querySelectorAll('[data-bl]').forEach(x => x.onclick = () => poCapexLines(x.dataset.bl, PB.fy, load).catch(fail));
   };
   $('#bfp').onclick = () => { PB.fy--; load().catch(fail); };
@@ -466,7 +467,7 @@ function poBudgetEdit(projId, type, after) {
     if (error) return fail(error);
     const m = {}; (data || []).forEach(r => { m[r.month_no] = Number(r.amount); });
     PB_MONTHS.forEach((x, i) => { $('#bm' + i).value = m[i + 1] ? m[i + 1] : ''; });
-    const tot = (data || []).reduce((n, r) => n + Number(r.amount), 0);
+    const tot = Math.round((data || []).reduce((n, r) => n + Number(r.amount), 0) * 100) / 100;   // rounded: adding 12 monthly parts can leave 0.000000000002
     $('#bt').value = tot || '';
     // equal months (or nothing saved yet) = a plain yearly amount; anything else shows the month-by-month grid
     const vals = PB_MONTHS.map((x, i) => m[i + 1] || 0), eq = spread(tot);

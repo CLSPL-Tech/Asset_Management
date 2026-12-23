@@ -74,3 +74,24 @@ const poSavedHtml = sv => {
   return `<div class="card"><div class="stats"><div class="stat"><b>${poShort(n)}</b><span>Saved by comparing quotes</span></div><div class="stat"><b>${Number(sv.items)}</b><span>Items compared</span></div><div class="stat"><b>${Number(sv.rfqs)}</b><span>RFQs</span></div></div>
     <p class="mute" style="margin:8px 0 0">For each awarded item quoted by two or more vendors: the highest quote less the awarded quote, times the quantity.</p></div>`;
 };
+
+/* ---------- OPEX budget by expense component (yearly amount per component) ---------- */
+async function poOpexLines(projId, fy, after) {
+  await poLoad();
+  const proj = PO.projects.find(p => p.id === projId) || {}, can_ = poCan('procurement', 'admin');
+  const rows = (await rpc('po_opex_lines_get', { p_project: projId, p_fy: fy })).map(r => ({ ...r, amount: Number(r.amount) || 0 }));
+  const sum = k => rows.filter(r => !k || r.kind === k).reduce((n, r) => n + r.amount, 0);
+  const section = k => `<h4>${k} cost</h4><div class="tw"><table><tbody>${rows.map((r, i) => r.kind !== k ? '' : `<tr><td>${esc(r.name)}</td><td style="width:180px"><input class="num" type="number" min="0" step="any" data-i="${i}" value="${r.amount || ''}" ${can_ ? '' : 'disabled'}></td></tr>`).join('')}</tbody></table></div>`;
+  modal({
+    title: `OPEX by expense line, ${proj.name || ''} (FY ${poFyLabel(fy)})`, wide: true, save: 'Save lines', after,
+    body: `<p class="mute" style="margin-top:0">Yearly amount for each expense component, before GST. The project's OPEX budget for the year becomes the total. Orders are not yet tagged to a component, so spend against each line is not shown yet.</p>
+      ${section('Fixed')}${section('Variable')}
+      <p><b>Total OPEX budget: Rs. <span id="oxt"></span></b> <span class="mute">(Fixed <span id="oxf"></span>, Variable <span id="oxv"></span>)</span></p>`,
+    init: () => {
+      const show = () => { $('#oxt').textContent = poMoney0(sum()); $('#oxf').textContent = poMoney0(sum('Fixed')); $('#oxv').textContent = poMoney0(sum('Variable')); };
+      show();
+      document.querySelectorAll('input[data-i]').forEach(inp => { inp.oninput = () => { rows[Number(inp.dataset.i)].amount = Number(inp.value) || 0; show(); }; });
+    },
+    onSave: can_ ? async () => { await rpc('po_opex_lines_save', { p_project: projId, p_fy: fy, p_lines: rows.map(r => ({ component_id: r.component_id, amount: r.amount })) }); toast('OPEX lines saved'); } : null
+  });
+}
