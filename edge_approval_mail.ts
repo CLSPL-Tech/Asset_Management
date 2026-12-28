@@ -8,6 +8,9 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import nodemailer from 'npm:nodemailer@6.9.14';
 
 const out = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'Content-Type': 'application/json' } });
+// Test mode: the Test inbox holds a list of tester addresses. A message goes only to the tester it concerns (their own address, when it is in the list), otherwise to the first address.
+const pickTest = (list: string, want?: string | null) => { const a = String(list || '').split(/[,;\s]+/).filter(Boolean), w = String(want || '').trim().toLowerCase(); return a.find((x) => x.toLowerCase() === w) || a[0] || ''; };
+
 const okMail = (s: string) => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(s);
 const fromHeader = (name: string | null, addr: string) => (name ? `"${name.replace(/"/g, '')}" <${addr}>` : addr);
 const rs = (n: unknown) => 'Rs. ' + Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
@@ -142,7 +145,7 @@ async function sendNote(admin: any, actId: number) {
     + (isReply && c.query_note ? `Your question (${c.query_by || 'you'}): ${c.query_note}\n` : '') + `${isReply ? 'Answer' : 'Question'} (${c.actor}): ${c.note}\n`
     + (isReply ? (pack ? packText(pack) + '\n' : '') + `\nTo approve, reject or ask again (no login needed, link stays valid until the request is decided, please do not forward):\n${approveLink}\n` : `\nOpen the request in the app (login needed):\n${appLink}\n`);
   try {
-    await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : c.to_email, replyTo: c.from_addr, subject, text, html });
+    await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? pickTest(c.inbox, c.to_email) : c.to_email, replyTo: c.from_addr, subject, text, html });
     return out({ ok: true, mode: c.mode, sent: [c.to_name] });
   } catch (e) { return out({ ok: false, error: String((e as Error).message || e).slice(0, 200) }); }
 }
@@ -175,7 +178,7 @@ Deno.serve(async (req) => {
       const text = (test ? `TEST MODE. In Live mode this message would go to ${a.name} <${a.email}>.\n\n` : '')
         + `Dear ${a.name},\n\n${r.by || 'A colleague'} has sent a request for your approval.\n\n${r.step_label || 'Request'}: ${r.title || ''}\n${r.project ? 'Project: ' + r.project + '\n' : ''}Amount: ${amt(r.amount)}\nApproval level: ${r.level} of ${r.levels}\n\nOpen this private link to approve, reject, or ask a question. No login is needed:\n${link}\n\nThe link is personal to you and stays valid until the request is decided. Please do not forward this email.\n\nThank you.`;
       try {
-        await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : a.email, replyTo: c.from_addr, subject: (test ? '[TEST] ' : '') + 'Approval needed: ' + (r.step_label || 'Request') + ' - ' + (r.title || ''),
+        await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? pickTest(c.inbox, a.email) : a.email, replyTo: c.from_addr, subject: (test ? '[TEST] ' : '') + 'Approval needed: ' + (r.step_label || 'Request') + ' - ' + (r.title || ''),
           text: pack ? text.replace('\n\nOpen this private link', packText(pack) + '\n\nOpen this private link') : text,
           html: emailHtml({ name: a.name, by: r.by, label: r.step_label || 'Request', title: r.title || '', project: r.project || '', amount: amt(r.amount), level: r.level + ' of ' + r.levels, link, pack, test: test ? `TEST MODE. In Live mode this message would go to ${a.name} <${a.email}>.` : '' }) });
         sent.push(a.name);

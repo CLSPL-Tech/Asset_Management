@@ -17,6 +17,9 @@ const fmtDate = (s: string | null) => { if (!s) return ''; const m = /^(\d{4})-(
 const okMail = (s: string) => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(s);
 const num = (x: unknown) => { const n = Number(x); return Number.isFinite(n) ? String(Math.round(n * 1000) / 1000) : '0'; };
 
+// Test mode: the Test inbox holds a list of tester addresses. A message goes only to the tester it concerns (their own address, when it is in the list), otherwise to the first address.
+const pickTest = (list: string, want?: string | null) => { const a = String(list || '').split(/[,;\s]+/).filter(Boolean), w = String(want || '').trim().toLowerCase(); return a.find((x) => x.toLowerCase() === w) || a[0] || ''; };
+
 const transport = (from: string, pass: string) => nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: from, pass } });
 const fromHeader = (name: string | null, addr: string) => (name ? `"${name.replace(/"/g, '')}" <${addr}>` : addr);
 
@@ -34,6 +37,7 @@ Deno.serve(async (req) => {
     const user = createClient(url, anon, { global: { headers: { Authorization: auth } } });
     const admin = createClient(url, svc);
     const body = await req.json();
+    const me = (await user.auth.getUser(auth.replace(/^Bearer\s+/i, ''))).data.user?.email ?? null;   // the logged-in person who pressed the button
 
     // ---- "Send test email" button ----
     if (body.action === 'test') {
@@ -69,7 +73,7 @@ Deno.serve(async (req) => {
         const text = (test ? `TEST MODE. In Live mode this message would go to ${v.name} <${v.email}>.\n\n` : '') + buildBody(c.rfq, c.items, v);
         const subject = (test ? '[TEST] ' : '') + 'Request for quotation ' + c.rfq.rfq_no + (c.rfq.project ? ' - ' + c.rfq.project : '');
         try {
-          await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : v.email, replyTo: c.from_addr, subject, text });
+          await tr.sendMail({ from: fromHeader(c.from_name, c.from_addr), to: test ? pickTest(c.inbox, me) : v.email, replyTo: c.from_addr, subject, text });
           sent.push(v.name);
         } catch (e) { failed.push({ name: v.name, reason: String((e as Error).message || e).slice(0, 200) }); }
       }
@@ -97,7 +101,7 @@ Deno.serve(async (req) => {
       const subject = (test ? '[TEST] ' : '') + kind + ' ' + c.doc.no + (c.doc.project ? ' - ' + c.doc.project : '');
       try {
         await transport(c.from_addr, pw.data).sendMail({
-          from: fromHeader(c.from_name, c.from_addr), to: test ? c.inbox : c.vendor.email, replyTo: c.from_addr, subject, text,
+          from: fromHeader(c.from_name, c.from_addr), to: test ? pickTest(c.inbox, me) : c.vendor.email, replyTo: c.from_addr, subject, text,
           attachments: [{ filename: String(body.filename || (c.doc.no + '.pdf')).replace(/[^\w.-]+/g, '_'), content: pdf, encoding: 'base64', contentType: 'application/pdf' }],
         });
       } catch (e) {

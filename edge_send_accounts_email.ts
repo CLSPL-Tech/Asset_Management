@@ -13,6 +13,9 @@ const cors = {
 const out = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
 const money = (v: unknown) => 'Rs. ' + (Math.round((Number(v) || 0) * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const kindName = (k: string) => k === 'ra' ? 'RA bill' : k === 'final' ? 'Final certificate' : k === 'advance' ? 'Advance' : 'Bill';
+// Test mode: the Test inbox holds a list of tester addresses. A message goes only to the tester it concerns (their own address, when it is in the list), otherwise to the first address.
+const pickTest = (list: string, want?: string | null) => { const a = String(list || '').split(/[,;\s]+/).filter(Boolean), w = String(want || '').trim().toLowerCase(); return a.find((x) => x.toLowerCase() === w) || a[0] || ''; };
+
 const fromHeader = (name: string | null, addr: string) => (name ? `"${name.replace(/"/g, '')}" <${addr}>` : addr);
 
 Deno.serve(async (req) => {
@@ -22,6 +25,7 @@ Deno.serve(async (req) => {
     const user = createClient(url, anon, { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } });
     const admin = createClient(url, svc);
     const body = await req.json();
+    const me = (await user.auth.getUser((req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, ''))).data.user?.email ?? null;
     if (body.action !== 'batch') return out({ ok: false, error: 'Unknown action.' }, 400);
     const prep = await user.rpc('acc_batch_prepare', { p_batch: body.batch, p_base: String(body.base || '') });
     if (prep.error) return out({ ok: false, error: prep.error.message });
@@ -37,7 +41,7 @@ Deno.serve(async (req) => {
     const subject = (test ? '[TEST] ' : '') + `Payment request: ${(c.lines || []).length} bill${(c.lines || []).length === 1 ? '' : 's'}, ${money(total)}`;
     try {
       await nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: c.from_addr, pass: pw.data } })
-        .sendMail({ from: fromHeader(c.from_name, c.from_addr), to: c.to, replyTo: c.from_addr, subject, text });
+        .sendMail({ from: fromHeader(c.from_name, c.from_addr), to: c.mode === 'test' ? pickTest(c.to, me) : c.to, replyTo: c.from_addr, subject, text });
     } catch (e) {
       const m = String((e as Error).message || e).slice(0, 200);
       await user.rpc('acc_batch_done', { p_batch: body.batch, p_mode: c.mode, p_ok: false, p_note: m });
