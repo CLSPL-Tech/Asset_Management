@@ -514,7 +514,7 @@ async function poEmailCard(box, can_) {
     <label>App address (used in the approval email links)</label><input id="em_url" value="${esc(s.app_url || '')}" ${can_ ? '' : 'disabled'} placeholder="https://yourname.github.io/Asset_Management/">
     <label>Accounts team email (gets the payment link when bills are sent to Accounts)</label><input id="em_acc" value="${esc(s.accounts_email || '')}" ${can_ ? '' : 'disabled'} placeholder="accounts@yourcompany.com">
     <label>Mode in use</label><select id="em_mode" ${can_ ? '' : 'disabled'}><option value="test" ${mode === 'test' ? 'selected' : ''}>Test: send to the test inbox only</option><option value="live" ${mode === 'live' ? 'selected' : ''}>Live: send to the vendors</option></select>
-    ${acct('test', 'Test account', `<label>Test inbox (where Test mode emails go)</label><input id="em_test_i" value="${esc(s.email_test_inbox || '')}" ${can_ ? '' : 'disabled'} placeholder="you@yourcompany.com">`)}
+    ${acct('test', 'Test account', `<label>Test inbox (where Test mode emails go). Several people can receive them: separate the addresses with a comma.</label><input id="em_test_i" value="${esc(s.email_test_inbox || '')}" ${can_ ? '' : 'disabled'} placeholder="one@company.com, two@company.com">`)}
     ${acct('live', 'Live account', '')}
     ${can_ ? '<p><button class="btn" id="em_save">Save</button></p>' : '<p class="mute">Only an admin can change these.</p>'}
     ${can_ ? `<h4>Check an account</h4><p class="mute">Save first, then send one message to an address you choose.</p><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select id="em_tw"><option value="test">Test account</option><option value="live">Live account</option></select><input id="em_tt" placeholder="Send the check message to" style="flex:1;min-width:200px"><button class="btn sec" id="em_tb">Send test email</button></div>
@@ -524,8 +524,8 @@ async function poEmailCard(box, can_) {
       const nm = mval('em_mode');
       if (nm === 'live' && mode !== 'live' && !(await confirmBox('Live mode sends real emails to your vendors when an RFQ is opened. Switch to Live?', 'Switch to Live'))) return;
       const bad = x => x && !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x);
-      const tf = mval('em_test_f').trim(), lf = mval('em_live_f').trim(), ti = mval('em_test_i').trim(); const ac = mval('em_acc').trim();
-      if (bad(tf) || bad(lf) || bad(ti) || bad(ac)) throw new Error('One of the email addresses is not valid.');
+      const tf = mval('em_test_f').trim(), lf = mval('em_live_f').trim(), ti = mval('em_test_i').split(/[,;\s]+/).filter(Boolean).join(', '); const ac = mval('em_acc').trim();
+      if (bad(tf) || bad(lf) || ti.split(', ').some(bad) || bad(ac)) throw new Error('One of the email addresses is not valid.');
       if (mval('em_url').trim() && !/^https:\/\//.test(mval('em_url').trim())) throw new Error('The app address must start with https://');
       const { error } = await sb.from('po_settings').upsert([{ key: 'email_mode', value: nm }, { key: 'app_url', value: mval('em_url').trim() }, { key: 'accounts_email', value: ac }, { key: 'email_test_name', value: mval('em_test_n').trim() }, { key: 'email_test_from', value: tf }, { key: 'email_test_inbox', value: ti },
         { key: 'email_live_name', value: mval('em_live_n').trim() }, { key: 'email_live_from', value: lf }]); if (error) throw error;
