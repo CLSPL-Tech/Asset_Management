@@ -103,10 +103,11 @@ function poTermsHtml(d, ctx) {
     VENDOR_CONTACT: ven.contact, VENDOR_PHONE: ven.phone, WARRANTY_DLP: d.warranty, RETENTION_MONEY: d.retention
   };
   let html = '', last = 0;
+  // numbered 1, 2, 3 ... in print order, whatever clause numbers are stored in Masters > Terms (switched-off clauses leave gaps there)
   (ctx.terms || []).slice().sort((a, b) => a.clause_no - b.clause_no).forEach(t => {
-    last = Math.max(last, Number(t.clause_no) || 0);
+    last++;
     const txt = String(t.clause_text || '').replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => (k in map ? na(map[k]) : m));
-    html += `<p><b>${esc(t.clause_no)}</b>. ${esc(txt)}</p>`;
+    html += `<p><b>${last}</b>. ${esc(txt)}</p>`;
   });
   String(d.additional_terms || '').split('\n').map(x => x.trim()).filter(Boolean).forEach(line => { last++; html += `<p><b>${last}</b>. ${esc(line)}</p>`; });
   return html;
